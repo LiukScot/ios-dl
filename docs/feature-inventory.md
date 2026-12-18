@@ -30,7 +30,17 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Magnet links | — | Paste a magnet link and the torrent downloads. | planned |
 | `.torrent` files | — | Drop a `.torrent` file on the page and it downloads. | planned |
 | Pick files | — | Choose which files of a torrent to download. | planned |
-| Seeding limit | — | Stop seeding at a ratio or a time the user set. | planned |
+| VPN status | — | The downloads page shows whether one-dl's traffic leaves through a VPN: on or off. The box replaces "in progress", "queued" and "ready today", so only speed and VPN remain. | planned |
+| Warning without a VPN | — | Adding a torrent with the VPN off says that peers see the server's public address, and starts only after the user confirms. | planned |
+| VPN only | — | On by default: torrents stay stopped without a VPN, unless the user confirms. If the VPN drops, torrent traffic stops instead of leaving through the server's own address. | planned |
+| Seeding status | — | A finished torrent that still uploads shows "seeding", its upload speed, its ratio (uploaded ÷ size) and the total uploaded. The total survives a pause and a restart. | planned |
+| Seeding details | — | A torrent shows how long it has seeded, how many peers are connected and why seeding stopped. | planned |
+| Upload speed | — | The speed box shows download and upload. | planned |
+| Seeding limit | Transmission | Seeding stops at a ratio or after a time, whichever comes first. Defaults: ratio 2.0, 7 days. Both can be changed or turned off in Settings. | planned |
+| Seeding limit per torrent | — | Stop one torrent now, let it seed without limits, or give it its own ratio. | planned |
+| Speed limits | Transmission | Limit total torrent download and upload speed in Settings, without a restart. Default: no limit. | planned |
+| Port check | — | Settings shows whether peers can reach the torrent port from outside. | planned |
+| Delete while seeding | — | Deleting the files of a torrent that is seeding warns that seeding stops. | planned |
 
 ## Format and quality
 
