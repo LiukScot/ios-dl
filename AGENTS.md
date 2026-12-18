@@ -1,4 +1,4 @@
-version: 1
+version: 2
 - always update version (+1) when editing this file
 
 # Agent instructions
@@ -70,23 +70,24 @@ flagged or rejected with a reference to the rule it breaks.
   product contract.
 - Do not wrap code that cannot throw in `try/catch`.
 
-## 4. Type safety (Swift)
+## 4. Type safety (Rust and TypeScript)
 
-- No force unwrap (`!`), `try!` or `as!` without an inline
-  `// reason: ...` comment explaining why the value cannot be missing.
-- Decode boundary inputs (yt-dlp and gallery-dl output, HTTP responses,
-  files) with `Codable` into explicit types and validate them. A cast is
-  not validation.
-- No `@unchecked Sendable` or `nonisolated(unsafe)` without a
-  `// reason: ...` comment naming what makes the access safe.
+- Rust: no `unwrap()`, `expect()` or `unsafe` outside tests without an
+  inline `// reason: ...` comment explaining why it cannot fail.
+- Decode boundary inputs (yt-dlp and gallery-dl output, HTTP requests and
+  responses, files) with `serde` in Rust and `zod` in TypeScript into
+  explicit types, and validate them. A cast is not validation.
+- TypeScript: no `any` without an inline `// reason: ...` comment; prefer
+  `unknown`. No `// @ts-ignore` or `// @ts-nocheck` in new code.
 
 ## 5. Imports and dependencies
 
 - Before adding a package, check the standard library and existing
   dependencies. Add a maintained package when it materially reduces
   complexity, security risk, or maintenance cost.
-- Commit the lockfiles (`Package.resolved`, and the file that pins the
-  yt-dlp and gallery-dl versions bundled with the app). Do not delete them.
+- Commit the lockfiles (`Cargo.lock`, `package-lock.json`, and the file
+  that pins the yt-dlp and gallery-dl versions baked into the image). Do
+  not delete them.
 - Do not downgrade a package without a written reason in the commit
   body.
 - Prefer packages from the ecosystem's normal registry over tarball
@@ -117,8 +118,8 @@ flagged or rejected with a reference to the rule it breaks.
   them in the PR description.
 - Remove temporary debug output and debugger statements. Intentional
   telemetry uses the project's logger and follows its privacy rules.
-- Keep a diagnostic that helped find a bug. Write it with `Logger`
-  (os.log); it reaches the log the user can export from Settings. Prefix the
+- Keep a diagnostic that helped find a bug. Write it with `tracing` in
+  Rust; it reaches the container log. Prefix the
   line with `[developer]` and write it so a person can read it without the
   code. Log names, statuses and counts, never cookie values, credentials,
   downloaded URLs or file names.
@@ -205,7 +206,7 @@ issues and PRs from being smaller than that cost.
 - Label every new issue in the same change that creates it, with all of:
   - a domain label: `bug`, `enhancement`, `refactor`, `performance`,
     `documentation`, plus the stack labels the code lives in
-    (`swift`, `python`, `ci`, ...);
+    (`rust`, `typescript`, `python`, `docker`, `ci`, ...);
   - a priority label: `p1` most urgent to `p4` least. When unsure,
     use `p3`.
 - An issue missing one of these is incomplete: fix the labels before
@@ -216,7 +217,7 @@ issues and PRs from being smaller than that cost.
 ### Versions and releases
 
 - The app has one `MAJOR.MINOR.PATCH` version, one `v<version>` tag and
-  one GitHub Release titled `ios-dl <version>`.
+  one GitHub Release titled `one-dl <version>`.
 - The release workflow builds the app from one commit. Do not carry
   binaries from an older release.
 - The workflow creates the tag with the draft. Do not push release tags by
@@ -229,8 +230,8 @@ issues and PRs from being smaller than that cost.
 - Start a release only when the owner asks:
   `gh workflow run release.yml --ref main`. To choose the version, add
   `-f version=1.3.0`.
-- Attach the unsigned `ios-dl.ipa` built by that run. The filename omits
-  the version. Attach no checksum or metadata files.
+- The run publishes the Docker image as `ghcr.io/liukscot/one-dl:<version>`
+  and `:latest`. Attach no files to the release.
 - After the draft is ready, write `**New**` and `**Fixed**` lists; omit an
   empty list. List the shipped PRs with
   `gh pr list --state merged --search "merged:>=<date of previous tag>"`;
@@ -260,14 +261,15 @@ issues and PRs from being smaller than that cost.
   exists, also for code you move or extract into a new function. An
   end-to-end test does not count: coverage reports only unit tests. Before
   the commit, read the unit coverage of each changed file, for example
-  `xcodebuild test -scheme ios-dl -destination 'platform=iOS Simulator,name=iPhone 17' -enableCodeCoverage YES -resultBundlePath build/tests.xcresult`
-  then `xcrun xccov view --report --files-for-target ios-dl build/tests.xcresult`,
+  `cargo llvm-cov --locked --text` for Rust and
+  `npm --prefix frontend test -- --coverage.enabled --coverage.include=<file> --coverage.reporter=text`
+  for the interface,
   and test the changed lines it lists as uncovered. Do not add tests that
   only restate reversible documentation or configuration edits.
-- A fix whose effect is visual or depends on the device (screen size, Dynamic
-  Type, Reduce Transparency, scrolling) gets an XCUITest on the simulator
-  that reproduces that setting and fails without the fix. A unit test of the
-  logic does not see a view modifier that undoes it.
+- A fix whose effect is visual or depends on the device (a touch screen, hover,
+  a breakpoint, scrolling) gets a Playwright test that emulates that device
+  and fails without the fix. A unit test of the logic does not see a CSS rule
+  that undoes it.
 - A bug that comes back gets an end-to-end test that repeats the user's steps:
   the same screen, device viewport and amount of content or scrolling. Run it
   without the fix and check that it fails.
@@ -275,7 +277,7 @@ issues and PRs from being smaller than that cost.
   the history shows that the earlier fix did not hold.
 - Before keeping a test, name the real error that would make it fail. If only a
   change of mind about colors, sizes or wording would, it is a one-time check
-  (a screenshot, a look in the simulator) and stays out of the file. The rule
+  (a screenshot, a look in the browser) and stays out of the file. The rule
   above covers fixing a defect, not an appearance choice. Example: that a button
   turned gray is checked with a screenshot; that the chosen action appears in
   the corner and leaves the panel stays in a test.
@@ -314,9 +316,12 @@ issues and PRs from being smaller than that cost.
 - When a task requires changes to authentication, authorization,
   sessions, or cryptography, keep the diff narrow and add focused
   verification and security review.
-- Store cookies and other credentials in the Keychain only.
-- External input (share sheet, Shortcuts, clipboard, URL schemes) passes
-  only a URL. It never sets yt-dlp or gallery-dl options or arguments.
+- Store cookies and other credentials in the database only. Write them to a
+  file only for the one process that needs them, readable by it alone, and
+  delete the file when the process ends.
+- External input (the interface, the API) passes only a URL or a torrent.
+  It never sets yt-dlp or gallery-dl options or arguments; the URL goes
+  after `--`.
 - Load a downloaded yt-dlp or gallery-dl version only after its SHA-256
   matches the release's published checksum. On a mismatch keep the current
   version and tell the user.
@@ -354,11 +359,14 @@ issues and PRs from being smaller than that cost.
 
 ## 12. Async, concurrency, and resources
 
-- Every `Task` is awaited, or stored and cancelled when its owner goes
-  away. Comment only when the reason for detaching is non-obvious.
-- Long-running work checks `Task.isCancelled` or calls
-  `try Task.checkCancellation()` so the user can cancel it.
-- Every `Timer` has a clear `invalidate()` path.
+- Every spawned `tokio` task is awaited, or its handle is stored and aborted
+  when its owner goes away. Every Promise is awaited or detached with
+  rejection handling. Comment only when the reason for detaching is
+  non-obvious.
+- Cancelling a download stops its child process and removes its temporary
+  files.
+- Every `setTimeout`/`setInterval` and interval timer has a cleanup path
+  (component unmount, server shutdown).
 - Parallelize independent work when it is safe. Bound concurrency when
   the input size or downstream capacity is not strictly limited.
 - Release files, sockets, database transactions, event listeners,
@@ -369,13 +377,10 @@ issues and PRs from being smaller than that cost.
 
 ## 13. CI and workflows
 
-- Deliver the iOS prototype `.ipa` file as soon as its dedicated build and
-  artifact upload job succeeds. Download the artifact for the current PR head,
-  extract the `.ipa`, and attach the file directly or save it in the user's
-  Downloads folder with a clickable local file link. Do not give the user a
-  GitHub artifact ZIP link. Do not overwrite an existing file. Do not wait for
-  unrelated PR checks before delivering the IPA. Continue monitoring all PR
-  checks separately and report their actual status without calling the PR ready
+- Deliver a pull request's test build as soon as its image job succeeds:
+  give the owner the image tag of the PR head and the command that runs it.
+  Do not wait for unrelated PR checks. Continue monitoring all PR checks
+  separately and report their actual status without calling the PR ready
   early.
 - Every workflow has a top-level `permissions:` block. Default to
   `contents: read`. Widen per-job only when needed.
@@ -401,23 +406,23 @@ issues and PRs from being smaller than that cost.
 
 ## 14. Accessibility
 
-- Every control has an accessible name. A control showing only an icon
-  gets an `accessibilityLabel`.
-- Use the system controls (`Button`, `Toggle`, `Picker`, `TextField`). A
-  custom control sets its traits, value and actions for VoiceOver.
-- Text scales with Dynamic Type without being cut off.
+- Every form control has an accessible name. A control showing only an icon
+  gets an `aria-label`.
+- Use native semantic controls: buttons for actions, links for navigation,
+  and form elements for input. Custom controls must support keyboard
+  operation, focus, role, name, and state.
+- Text stays readable at 200% browser zoom without being cut off.
 - Color is never the only signal. Always pair with icon, text, or
   shape.
-- Liquid Glass surfaces stay readable with Reduce Transparency and
-  Increase Contrast. Animations respect Reduce Motion.
+- Keep visible focus and sufficient contrast. Animations respect
+  `prefers-reduced-motion`.
 
 ## 15. Internationalization
 
-- User-facing strings go in the String Catalog (`Localizable.xcstrings`)
-  and are read with `String(localized:)` or a `LocalizedStringKey`.
-- Dates, numbers, sizes and durations go through `FormatStyle`
-  (`.formatted(...)`) with an explicit timezone when the contract requires
-  one.
+- User-facing strings go through the interface's translation helper, with
+  English and Italian.
+- Dates, numbers, sizes and durations go through `Intl` formatters with an
+  explicit timezone when the contract requires one.
 - Use the translation system's pluralization and interpolation features;
   do not build translated sentences by concatenating fragments.
 
@@ -447,8 +452,8 @@ issues and PRs from being smaller than that cost.
   after the owner approves the exact text in chat. When a change makes
   the README false, show the owner the proposed text instead of
   committing it.
-- API docs (DocC comments) are kept in sync with the code in the same
-  PR. Stale docs are worse than no docs.
+- API docs (the OpenAPI description of the server) are kept in sync with
+  the code in the same PR. Stale docs are worse than no docs.
 - Do not edit generated files manually. Change their source and run the
   documented generator; commit generated output only when the project
   tracks it.
@@ -466,6 +471,5 @@ Skip this section when `repowise` is not on `PATH` or the checkout has no
   tests, regenerate the coverage before merging, from the repository root
   with the pull request's branch checked out, and check that the import prints
   `Ingested coverage for`. If a test fails, do not merge: report the test and
-  the error to the owner. The coverage runs on the macOS runner, since the
-  owner's machine has no Xcode; the command is added here with the first
-  test target.
+  the error to the owner. The command is added here with the first test
+  target.
