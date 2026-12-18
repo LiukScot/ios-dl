@@ -1,8 +1,8 @@
 # yt-dlp runtime
 
 How the one-dl server runs yt-dlp and gallery-dl, keeps them up to date, and
-turns their results into files. Status: built in phase 1, step 1, except automatic updates
-([roadmap](roadmap.md)). The code is in `server/src/` (`routing.rs` chooses
+turns their results into files. Status: built
+([roadmap](roadmap.md), phase 1, steps 1 and 3). The code is in `server/src/` (`routing.rs` chooses
 the engine, `engine.rs` builds the command lines and reads the output,
 `queue.rs` runs them). The on-device design for the iOS app (phase 2) is in
 [ADR 0002](../adr/0002-embedded-python-ytdlp-gallery-dl.md) and in this file's
@@ -64,18 +64,33 @@ Site notes: [docs/sites/reddit.md](sites/reddit.md).
 
 ## Updates of yt-dlp and gallery-dl
 
-Status: not built. Until then Dependabot proposes new pins daily and a new
-image ships them. The plan:
+`server/src/tools.rs` updates both programs. Settings shows the versions in
+use, the last check, the reason of a failed update and a button to check now
+(`GET /api/tools`, `POST /api/tools/check`).
 
-- Once a day the server asks PyPI for a newer release.
-- It downloads the wheel and installs it into a new folder under the data
-  volume, with pip's `--require-hashes` and the SHA-256 PyPI publishes. A
-  mismatch keeps the current version and shows a message in the interface.
-- It runs a smoke test (import and version) before switching, and keeps the
-  last version that worked for rollback.
-- The versions baked into the image are the fallback when the data volume has
-  none.
+- The server checks at start and then every 24 hours. When PyPI does not
+  answer it tries again after one hour, because the network may not be up yet
+  when the container starts.
+- pip does the work. `pip install --dry-run --report` names the newest stable
+  release, its SHA-256 and what it requires. The release is then installed with
+  `--require-hashes`, as a wheel, without dependencies: those come from the
+  image.
+- yt-dlp pins one exact `yt-dlp-ejs` version, the scripts that solve YouTube's
+  challenges, so the two are installed together.
+- Each version has its own folder, `<data>/tools/<program>/<version>`. A release
+  is installed in `new` and takes its final name only after `--version` answers
+  with the expected number.
+- A run uses the folder through `PYTHONPATH`, which Python reads before the
+  packages of the image. A running download finishes with the version it
+  started with, so the previous folder stays until the next update or restart.
+- At start the server uses the newest version that runs, from the folders and
+  the image, and deletes the other folders. A newer image therefore wins over
+  an older update, and the image is the fallback.
+- A failed update changes nothing and is shown as `unreachable`, `checksum`,
+  `install` or `broken`.
+- The time of the last check is not stored: every start checks again.
 - The yt-dlp and gallery-dl versions are separate from the one-dl version.
+  Dependabot still proposes new pins for the image.
 
 ## Security
 

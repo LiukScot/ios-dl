@@ -5,7 +5,8 @@ Decided on 2026-12-18 ([ADR 0004](../adr/0004-server-first.md)).
 ## Phase 1: server
 
 A Docker container with a web interface, installed first on the owner's
-server. Work goes in this order, one pull request each after the docs:
+server. Work goes in this order. Steps 2 to 4 share one pull request; the
+others get one each:
 
 1. **Queue and web downloads.** Rust server (axum, SQLite), React interface
    with the GoonCave design tokens, yt-dlp and gallery-dl in the image, link
@@ -14,35 +15,35 @@ server. Work goes in this order, one pull request each after the docs:
 2. **Torrents.** Magnet links and `.torrent` files with the built-in engine
    ([ADR 0005](../adr/0005-built-in-torrent-engine.md)). Peers see the
    server's public address, so the page always shows whether a VPN is on and
-   asks for confirmation before it starts a torrent without one.
-3. **Homepage widget.** `GET /api/summary` read by a Homepage `customapi`
+   asks for confirmation before it starts a torrent without one
+   ([how it works](torrents.md)).
+3. **yt-dlp and gallery-dl updates.** New versions install by themselves and
+   Settings shows the versions in use ([runtime](ytdlp-runtime.md#updates-of-yt-dlp-and-gallery-dl)).
+   It ships before the install on the owner's server, because sites break old
+   versions.
+4. **Homepage widget.** `GET /api/summary` read by a Homepage `customapi`
    widget ([widget](homepage-widget.md)), and the install on the owner's
    server.
 
+5. **Choose what to download.** Quality choice, container choice, codec choice,
+   audio language / dub track, audio only, audio format, bitrate, video without
+   audio, presets, per-site rules. It comes first after the install because every
+   other downloader has it.
+6. **Many links.** Playlists and channels, batch from a list, parallel downloads
+   in Settings, search the queue, schedule, subscriptions.
+7. **What goes in the file.** Embed metadata, thumbnail, subtitles, chapters,
+   SponsorBlock, DeArrow titles, synced lyrics, metadata editor, file name
+   template, folders by site or playlist.
+8. **History and library.** History, incognito, player and gallery, logs, errors
+   that say what to do.
+9. **Advanced.** Proxy, YouTube PO token, stable and nightly channels, pin and
+   roll back, Nextcloud upload, custom yt-dlp arguments, terminal.
+
+Decision open before step 9: custom yt-dlp arguments and the terminal let anyone
+who opens the page run programs on the server (`--exec`), because one-dl has no
+login. `AGENTS.md` §9 forbids the interface to set yt-dlp options.
+
 Out of phase 1: user accounts, access from the internet, debrid services.
-
-### Seeding
-
-Part of step 2. The [feature inventory](feature-inventory.md#torrents) lists
-what the user sees and the default values. The work has these constraints,
-checked in the source of `librqbit` 9.1.0:
-
-- `librqbit` has no ratio or time limit, so one-dl stops the torrent itself.
-- Its uploaded total is not saved and restarts from zero after a pause or a
-  restart. one-dl saves it, with the seeding time and the limits, in a separate
-  `torrents` table.
-- A torrent that is seeding does not take one of the `ONE_DL_PARALLEL` slots.
-  Otherwise two finished torrents would block the queue.
-- `librqbit` can be bound to one network interface. Binding it to the VPN's
-  interface stops torrent traffic when the VPN drops.
-- The peer port and the VPN interface are container settings, because they
-  depend on the Docker setup. A VPN that forwards a changing port needs the
-  engine restarted on each change.
-- Seeding reads the original files: moving, renaming or deleting them stops it.
-
-Out of the first version: scheduled speed limits, stopping idle torrents, a
-limit on how many torrents seed at once, blocklists, a watched folder, and
-encrypted peer connections, which `librqbit` does not offer.
 
 ## Phase 2: iOS app
 

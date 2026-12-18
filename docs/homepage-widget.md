@@ -2,7 +2,8 @@
 
 one-dl shows its state on the Homepage dashboard (gethomepage.dev) through
 Homepage's generic `customapi` widget, so no change to Homepage is needed.
-Status: planned for phase 1, step 3 ([roadmap](roadmap.md)).
+Status: the endpoint is built; the dashboard entry is added with the install on
+the owner's server ([roadmap](roadmap.md), phase 1, step 4).
 
 ## Contract
 
@@ -10,7 +11,7 @@ Status: planned for phase 1, step 3 ([roadmap](roadmap.md)).
 
 | Field | Meaning |
 | --- | --- |
-| `active` | Downloads running now |
+| `active` | Downloads running now, torrents included; a torrent that only seeds is not counted |
 | `queued` | Downloads waiting |
 | `failed` | Downloads that ended with an error and were not retried or removed |
 | `speed` | Total download speed in bytes per second |

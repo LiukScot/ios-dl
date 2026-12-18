@@ -28,6 +28,6 @@ the one-dl queue, cookies-free download folder and Homepage widget.
 
 ## Consequences
 
-- one-dl needs a peer port (TCP and UDP) open on the host.
+- one-dl needs a TCP peer port open on the host to be reached from outside.
 - On the owner's server qBittorrent can be removed once one-dl covers its use.
-  Both use port 6881 by default, so one-dl uses another port while both run.
+  one-dl listens on 4240, not on qBittorrent's 6881, so both can run.

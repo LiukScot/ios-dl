@@ -5,7 +5,8 @@ Seal, YTDLnis, Palladium, cobalt, Parabolic, Open Video Downloader,
 4K Video Downloader+ and Stacher, with the sources in
 [docs/research/downloader-apps.md](research/downloader-apps.md).
 A feature added to the product must be added here in the same change, and
-its status updated when it ships.
+its status updated when it ships. Every feature that is not done also has a step
+in the [roadmap](roadmap.md), which names it.
 
 Status: `planned` (nothing built), `partial`, `done`. `phase 2` marks a
 feature of the iOS app ([roadmap](roadmap.md)).
@@ -25,22 +26,24 @@ feature of the iOS app ([roadmap](roadmap.md)).
 
 ## Torrents
 
+How they work: [torrents.md](torrents.md).
+
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Magnet links | — | Paste a magnet link and the torrent downloads. | planned |
-| `.torrent` files | — | Drop a `.torrent` file on the page and it downloads. | planned |
-| Pick files | — | Choose which files of a torrent to download. | planned |
-| VPN status | — | The downloads page shows whether one-dl's traffic leaves through a VPN: on or off. The box replaces "in progress", "queued" and "ready today", so only speed and VPN remain. | planned |
-| Warning without a VPN | — | Adding a torrent with the VPN off says that peers see the server's public address, and starts only after the user confirms. | planned |
-| VPN only | — | On by default: torrents stay stopped without a VPN, unless the user confirms. If the VPN drops, torrent traffic stops instead of leaving through the server's own address. | planned |
-| Seeding status | — | A finished torrent that still uploads shows "seeding", its upload speed, its ratio (uploaded ÷ size) and the total uploaded. The total survives a pause and a restart. | planned |
-| Seeding details | — | A torrent shows how long it has seeded, how many peers are connected and why seeding stopped. | planned |
-| Upload speed | — | The speed box shows download and upload. | planned |
-| Seeding limit | Transmission | Seeding stops at a ratio or after a time, whichever comes first. Defaults: ratio 2.0, 7 days. Both can be changed or turned off in Settings. | planned |
-| Seeding limit per torrent | — | Stop one torrent now, let it seed without limits, or give it its own ratio. | planned |
-| Speed limits | Transmission | Limit total torrent download and upload speed in Settings, without a restart. Default: no limit. | planned |
-| Port check | — | Settings shows whether peers can reach the torrent port from outside. | planned |
-| Delete while seeding | — | Deleting the files of a torrent that is seeding warns that seeding stops. | planned |
+| Magnet links | — | Paste a magnet link and the torrent downloads. | done |
+| `.torrent` files | — | Drop a `.torrent` file on the page and it downloads. | done |
+| Pick files | — | Choose which files of a torrent to download, or all of them. | done |
+| VPN status | — | The downloads page shows whether torrents leave through a VPN, on or off, and what they do in that state. | done |
+| Warning without a VPN | — | Adding a torrent with the VPN off says that peers see the server's public address, and starts only after the user confirms. Settings can turn the question off. | done |
+| VPN only | — | With `ONE_DL_VPN_INTERFACE` set, torrents connect only through that interface: if the VPN drops they stop, and go on when it is back. | done |
+| Seeding status | — | A finished torrent that still uploads shows "seeding", its upload speed, its ratio (uploaded ÷ size) and the total uploaded. The total survives a pause and a restart. | done |
+| Seeding details | — | A torrent shows how long it has seeded, how many peers are connected and why seeding stopped. | done |
+| Upload speed | — | The speed box shows download and upload. | done |
+| Seeding limit | Transmission | Seeding stops at a ratio or after a time, whichever comes first. Defaults: ratio 2.0, 7 days. Both can be changed or turned off in Settings. | done |
+| Seeding limit per torrent | — | Stop one torrent now, let it seed without limits, or give it its own ratio. | done |
+| Speed limits | Transmission | Limit total torrent download and upload speed in Settings, without a restart. Default: no limit. | done |
+| Port check | — | Settings shows whether peers can reach the torrent port from outside. | done |
+| Delete while seeding | — | Deleting the files of a torrent that is seeding warns that seeding stops. | done |
 
 ## Format and quality
 
@@ -93,7 +96,7 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
 | Download from the browser | — | Download a finished file to the phone or laptop from the page. | done |
-| Download folder | — | Finished files go to the server folder set in the container. | planned |
+| Download folder | — | Finished files go to the server folder set in the container. | done |
 | Save to Photos | — | Videos, images and GIFs go to Photos; GIFs stay animated. | phase 2 |
 | File name template | YTDLnis, Palladium, cobalt, Parabolic, OVD | Set a template and see a preview of the name. | planned |
 | Folders by site or playlist | YTDLnis | Files are sorted into folders automatically. | planned |
@@ -113,7 +116,8 @@ feature of the iOS app ([roadmap](roadmap.md)).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Automatic updates | Seal, YTDLnis, Palladium, OVD | A new version installs by itself after its checksum passes. | planned |
+| Versions in Settings | — | Settings shows the yt-dlp and gallery-dl versions in use, when the server last checked for updates and the error if an update failed. A button checks now. | done |
+| Automatic updates | Seal, YTDLnis, Palladium, OVD | A new version installs by itself after its checksum passes. | done |
 | Stable and nightly channels | Seal, YTDLnis, Palladium | Choose the channel. | planned |
 | Pin and roll back | YTDLnis, Palladium | Keep a version, or go back to an earlier one. | planned |
 | Terminal | YTDLnis | Run yt-dlp commands by hand. | planned |
@@ -132,10 +136,10 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
 | GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up and back. All motion stops with Reduce Motion. | done |
-| Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). | planned |
+| Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). The server side is built. | partial |
 | Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | phase 2 |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | phase 2 |
 | Live Activity | YTDLnis (live notifications) | Progress shows on the Lock Screen and in the Dynamic Island. | phase 2 |
 | iOS widgets | — | A Home Screen widget shows the queue or pastes a link. | phase 2 |
-| Translations | YTDLnis, Palladium, Parabolic | The interface is in English and Italian at least. | planned |
+| Translations | YTDLnis, Palladium, Parabolic | The interface is in English and Italian at least. | done |
 | Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). Done for sign-in. | partial |
