@@ -1,0 +1,135 @@
+const en = {
+  'nav.label': 'Main menu',
+  'nav.downloads': 'Downloads',
+  'nav.downloadsActive': 'Downloads, {count} in progress',
+  'nav.settings': 'Settings',
+  'downloads.title': 'Downloads',
+  'downloads.add': 'Add a link',
+  'tiles.speed': 'speed',
+  'tiles.running': 'in progress',
+  'tiles.queued': 'queued',
+  'tiles.readyToday': 'ready today',
+  'section.attention': 'Needs attention',
+  'section.queue': 'Queue',
+  'empty': 'Nothing here yet. Add a link with the + button.',
+  'loadError': 'The server does not answer: {error}',
+  'detail.of': '{received} of {total}',
+  'detail.files.one': '{count} file',
+  'detail.files.other': '{count} files',
+  'detail.paused': 'paused',
+  'detail.starting': 'starting',
+  'detail.queued': 'Queued',
+  'detail.eta': '{time} left',
+  'error.login': 'This site asks for a login. Add your account’s cookie in Settings, then retry.',
+  'action.pause': 'Pause',
+  'action.resume': 'Resume',
+  'action.retry': 'Retry',
+  'action.remove': 'Remove',
+  'action.addCookie': 'Add the cookie',
+  'action.save': 'Save to this device',
+  'action.removeFiles': 'Delete from the server',
+  'confirm.removeFiles': 'Delete “{name}” from the server? Files you saved on this device stay.',
+  'confirm.deleteCookies': 'Delete the cookies of every site? Downloads that need a login fail until you upload cookies.txt again.',
+  'action.saveFile': 'Save {name}',
+  'action.cancel': 'Cancel',
+  'add.title': 'Add a link',
+  'add.label': 'Link',
+  'add.placeholder': 'https://…',
+  'add.submit': 'Download',
+  'settings.title': 'Settings',
+  'cookies.title': 'Cookies',
+  'cookies.help': 'Some sites show a file only to a logged-in account. Export the site’s cookies from your browser as cookies.txt (for example with the “Get cookies.txt LOCALLY” extension) and upload the file here. The server keeps them and never shows them again.',
+  'cookies.helpSite': 'Downloads from {site} need its cookies. Export them from your browser as cookies.txt while logged in, then upload the file.',
+  'cookies.none': 'No cookies saved yet.',
+  'cookies.upload': 'Upload cookies.txt',
+  'cookies.imported.one': 'Saved the cookies of {count} site.',
+  'cookies.imported.other': 'Saved the cookies of {count} sites.',
+  'cookies.sites.one': '{count} site',
+  'cookies.sites.other': '{count} sites',
+  'cookies.updated': 'Updated {date}',
+  'cookies.search': 'Find a site',
+  'cookies.noMatch': 'No cookies for {query}.',
+  'cookies.more.one': '{count} more site matches: type more of its name.',
+  'cookies.more.other': '{count} more sites match: type more of the name.',
+  'cookies.saved': 'Saved {date}',
+  'cookies.remove': 'Remove the cookies of {domain}',
+  'cookies.deleteAll': 'Delete all'
+} as const;
+
+export type Key = keyof typeof en;
+
+const it: Record<Key, string> = {
+  'nav.label': 'Menu principale',
+  'nav.downloads': 'Download',
+  'nav.downloadsActive': 'Download, {count} in corso',
+  'nav.settings': 'Impostazioni',
+  'downloads.title': 'Download',
+  'downloads.add': 'Aggiungi un link',
+  'tiles.speed': 'velocità',
+  'tiles.running': 'in corso',
+  'tiles.queued': 'in coda',
+  'tiles.readyToday': 'pronti oggi',
+  'section.attention': 'Da sistemare',
+  'section.queue': 'Coda',
+  'empty': 'Ancora niente. Aggiungi un link con il pulsante +.',
+  'loadError': 'Il server non risponde: {error}',
+  'detail.of': '{received} di {total}',
+  'detail.files.one': '{count} file',
+  'detail.files.other': '{count} file',
+  'detail.paused': 'in pausa',
+  'detail.starting': 'in avvio',
+  'detail.queued': 'In coda',
+  'detail.eta': 'mancano {time}',
+  'error.login': 'Questo sito chiede di accedere. Aggiungi il cookie del tuo account nelle Impostazioni, poi riprova.',
+  'action.pause': 'Pausa',
+  'action.resume': 'Riprendi',
+  'action.retry': 'Riprova',
+  'action.remove': 'Rimuovi',
+  'action.addCookie': 'Aggiungi il cookie',
+  'action.save': 'Salva su questo dispositivo',
+  'action.removeFiles': 'Elimina dal server',
+  'confirm.removeFiles': 'Eliminare «{name}» dal server? I file salvati su questo dispositivo restano.',
+  'confirm.deleteCookies': 'Eliminare i cookie di tutti i siti? I download che chiedono l’accesso falliranno finché non carichi di nuovo cookies.txt.',
+  'action.saveFile': 'Salva {name}',
+  'action.cancel': 'Annulla',
+  'add.title': 'Aggiungi un link',
+  'add.label': 'Link',
+  'add.placeholder': 'https://…',
+  'add.submit': 'Scarica',
+  'settings.title': 'Impostazioni',
+  'cookies.title': 'Cookie',
+  'cookies.help': 'Alcuni siti mostrano un file solo a un account connesso. Esporta i cookie del sito dal browser come cookies.txt (per esempio con l’estensione «Get cookies.txt LOCALLY») e carica qui il file. Il server li conserva e non li mostra più.',
+  'cookies.helpSite': 'I download da {site} hanno bisogno dei suoi cookie. Esportali dal browser come cookies.txt mentre hai fatto l’accesso, poi carica il file.',
+  'cookies.none': 'Nessun cookie salvato.',
+  'cookies.upload': 'Carica cookies.txt',
+  'cookies.imported.one': 'Salvati i cookie di {count} sito.',
+  'cookies.imported.other': 'Salvati i cookie di {count} siti.',
+  'cookies.sites.one': '{count} sito',
+  'cookies.sites.other': '{count} siti',
+  'cookies.updated': 'Aggiornati il {date}',
+  'cookies.search': 'Cerca un sito',
+  'cookies.noMatch': 'Nessun cookie per {query}.',
+  'cookies.more.one': 'Corrisponde anche {count} altro sito: scrivi più lettere del nome.',
+  'cookies.more.other': 'Corrispondono altri {count} siti: scrivi più lettere del nome.',
+  'cookies.saved': 'Salvato il {date}',
+  'cookies.remove': 'Rimuovi i cookie di {domain}',
+  'cookies.deleteAll': 'Elimina tutti'
+};
+
+export const locale = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('it') ? 'it' : 'en';
+const strings: Record<Key, string> = locale === 'it' ? it : en;
+const plural = new Intl.PluralRules(locale);
+
+/** The sentence for `key`, with `{name}` replaced by `vars.name`. */
+export function t(key: Key, vars: Record<string, string | number> = {}): string {
+  return strings[key].replace(/\{(\w+)\}/g, (_, name: string) => String(vars[name] ?? `{${name}}`));
+}
+
+/** Picks `base.one` or `base.other` for `count`, as the language counts. */
+export function tCount(
+  base: 'detail.files' | 'cookies.sites' | 'cookies.imported' | 'cookies.more',
+  count: number
+): string {
+  const form = plural.select(count) === 'one' ? 'one' : 'other';
+  return t(`${base}.${form}`, { count });
+}
