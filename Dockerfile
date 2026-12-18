@@ -32,7 +32,8 @@ COPY --from=server /src/target/release/one-dl-server /usr/local/bin/one-dl-serve
 USER one-dl
 ENV ONE_DL_DATA=/data ONE_DL_DOWNLOADS=/downloads ONE_DL_WEB=/app/web ONE_DL_PORT=8080
 VOLUME ["/data", "/downloads"]
-EXPOSE 8080
+# The second port receives other people's torrent programs.
+EXPOSE 8080 4240
 # tini reaps the processes yt-dlp starts, which the server does not wait for.
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["one-dl-server"]

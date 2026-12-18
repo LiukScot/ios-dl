@@ -2,7 +2,7 @@
 //! yt-dlp or gallery-dl for each, and moves finished files to the download
 //! folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 use crate::db::{self, Download, File};
 use crate::engine::{self, Failure};
 use crate::routing::Engine;
+use crate::tools::Tools;
+use crate::torrents::Torrents;
 
 /// The most stderr kept from one run, to find the error line.
 const STDERR_LIMIT: usize = 64 * 1024;
@@ -34,8 +35,14 @@ pub struct Config {
     pub downloads_dir: PathBuf,
     pub yt_dlp: PathBuf,
     pub gallery_dl: PathBuf,
+    /// The Python that has pip, which installs updates of the two programs.
+    pub python: PathBuf,
     /// Downloads that run at the same time.
     pub parallel: usize,
+    /// The network interface of the VPN, which torrents then never leave.
+    pub vpn_interface: Option<String>,
+    /// Where other people's torrent programs connect.
+    pub torrent_port: u16,
 }
 
 impl Config {
@@ -65,7 +72,7 @@ impl Config {
         Ok(removed)
     }
 
-    fn program(&self, engine: Engine) -> &Path {
+    pub fn program(&self, engine: Engine) -> &Path {
         match engine {
             Engine::YtDlp => &self.yt_dlp,
             Engine::GalleryDl => &self.gallery_dl,
@@ -77,18 +84,26 @@ impl Config {
 #[derive(Clone)]
 pub struct Queue {
     pub config: Arc<Config>,
+    pub tools: Arc<Tools>,
+    pub torrents: Arc<Torrents>,
     db: Arc<Mutex<Connection>>,
     running: Arc<Mutex<HashMap<String, CancellationToken>>>,
     wake: Arc<Notify>,
     /// Held while files move to the download folder, so two runs never pick
     /// the same free name.
-    saving: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) saving: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Queue {
     pub fn new(config: Config, conn: Connection) -> Self {
+        let config = Arc::new(config);
         Queue {
-            config: Arc::new(config),
+            tools: Arc::new(Tools::new(config.clone())),
+            torrents: Arc::new(Torrents::new(
+                config.vpn_interface.clone(),
+                config.torrent_port,
+            )),
+            config,
             db: Arc::new(Mutex::new(conn)),
             running: Arc::default(),
             wake: Arc::default(),
@@ -110,9 +125,10 @@ impl Queue {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Asks the queue to look for work.
+    /// Asks the queue and the torrents to look for work.
     pub fn wake(&self) {
         self.wake.notify_one();
+        self.torrents.wake();
     }
 
     /// Stops the run of a download, if one is running. The run cleans up
@@ -314,13 +330,11 @@ impl Queue {
         args: &[String],
         token: &CancellationToken,
     ) -> Result<(), (Failure, String)> {
-        let mut command = Command::new(self.config.program(engine));
+        let mut command = self.tools.command(engine);
         command
             .args(args)
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
         // Its own process group, so a stop also ends the ffmpeg and deno
         // processes yt-dlp starts.
         #[cfg(unix)]
@@ -417,6 +431,7 @@ impl Queue {
         list_files(work, &mut found)?;
         found.sort();
         tokio::fs::create_dir_all(&self.config.downloads_dir).await?;
+        let held = db::held_names(&self.db()).map_err(std::io::Error::other)?;
         let mut files = Vec::new();
         for path in found {
             let stem = path
@@ -431,7 +446,7 @@ impl Queue {
                 tokio::fs::rename(&path, &target).await?;
                 continue;
             }
-            let target = free_name(&self.config.downloads_dir, &path)?;
+            let target = free_name(&self.config.downloads_dir, &path, &held)?;
             move_file(&path, &target).await?;
             let size = tokio::fs::metadata(&target).await?.len() as i64;
             let name = target
@@ -538,15 +553,16 @@ fn is_partial(path: &Path) -> bool {
     name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-Frag")
 }
 
-/// `dir/name`, or `dir/name (2).ext` and up when that name is taken.
-fn free_name(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
+/// `dir/name`, or `dir/name (2).ext` and up when that name is taken: a file
+/// has it, or another download holds it.
+fn free_name(dir: &Path, source: &Path, held: &HashSet<String>) -> std::io::Result<PathBuf> {
     let name = source
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download");
-    let candidate = dir.join(name);
-    if !candidate.exists() {
-        return Ok(candidate);
+    let is_free = |name: &str| !held.contains(name) && !dir.join(name).exists();
+    if is_free(name) {
+        return Ok(dir.join(name));
     }
     let stem = source
         .file_stem()
@@ -558,8 +574,9 @@ fn free_name(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
         .map(|e| format!(".{e}"))
         .unwrap_or_default();
     (2..10_000)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|path| !path.exists())
+        .map(|n| format!("{stem} ({n}){ext}"))
+        .find(|name| is_free(name))
+        .map(|name| dir.join(name))
         .ok_or_else(|| std::io::Error::other(format!("no free name for {name}")))
 }
 
@@ -573,7 +590,7 @@ async fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -581,14 +598,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let source = Path::new("/work/Clip [x].mp4");
         assert_eq!(
-            free_name(dir.path(), source).expect("name"),
+            free_name(dir.path(), source, &HashSet::new()).expect("name"),
             dir.path().join("Clip [x].mp4")
         );
         std::fs::write(dir.path().join("Clip [x].mp4"), b"1").expect("write");
         std::fs::write(dir.path().join("Clip [x] (2).mp4"), b"2").expect("write");
         assert_eq!(
-            free_name(dir.path(), source).expect("name"),
-            dir.path().join("Clip [x] (3).mp4")
+            free_name(dir.path(), source, &["Clip [x] (3).mp4".into()].into()).expect("name"),
+            dir.path().join("Clip [x] (4).mp4")
         );
     }
 
@@ -621,21 +638,32 @@ echo one > "$2/1.jpg"; echo "$2/1.jpg"
 echo two > "$2/2.jpg"; echo "$2/2.jpg"
 "#;
 
-    fn script(dir: &Path, name: &str, text: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+    /// Writes a program the tests run. `install` writes it, not this process:
+    /// a test that starts a program at the same moment would inherit the open
+    /// file, and Linux refuses to run a file open for writing.
+    pub fn script(dir: &Path, name: &str, text: &str) -> PathBuf {
+        let source = dir.join(format!("{name}.source"));
+        std::fs::write(&source, text).expect("write script");
         let path = dir.join(name);
-        std::fs::write(&path, text).expect("write script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let written = std::process::Command::new("install")
+            .args(["-m", "755"])
+            .args([&source, &path])
+            .status()
+            .expect("install");
+        assert!(written.success());
         path
     }
 
-    fn fake_queue(root: &Path) -> Queue {
+    pub fn fake_queue(root: &Path) -> Queue {
         let config = Config {
             data_dir: root.join("data"),
             downloads_dir: root.join("downloads"),
             yt_dlp: script(root, "yt-dlp", FAKE_YT_DLP),
             gallery_dl: script(root, "gallery-dl", FAKE_GALLERY_DL),
+            python: "python3".into(),
             parallel: 4,
+            vpn_interface: None,
+            torrent_port: 0,
         };
         std::fs::create_dir_all(config.data_dir.join("work")).expect("data dir");
         let conn = Connection::open_in_memory().expect("db");
