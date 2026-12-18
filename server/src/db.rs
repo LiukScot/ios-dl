@@ -1,0 +1,435 @@
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::Serialize;
+
+const MIGRATIONS: [&str; 1] = [include_str!("../migrations/0001_downloads.sql")];
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+/// Opens the database and applies the migrations it has not seen. one-dl is a
+/// single process with its own SQLite file, so migrations run at start
+/// (`PRAGMA user_version` counts the applied ones).
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let applied: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied as usize) {
+        conn.execute_batch(&format!(
+            "BEGIN; {sql} PRAGMA user_version = {}; COMMIT;",
+            index + 1
+        ))?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Download {
+    pub id: String,
+    pub url: String,
+    pub site: String,
+    pub engine: String,
+    pub status: String,
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    pub received: i64,
+    pub total: Option<i64>,
+    pub files_done: i64,
+    pub speed: i64,
+    pub eta: Option<i64>,
+    pub error_kind: Option<String>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    pub files: Vec<File>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct File {
+    pub path: String,
+    pub size: i64,
+}
+
+const COLUMNS: &str = "id, url, site, engine, status, title, kind, received, total, files_done, speed, eta, error_kind, error, created_at, finished_at";
+
+fn download(row: &Row) -> rusqlite::Result<Download> {
+    Ok(Download {
+        id: row.get(0)?,
+        url: row.get(1)?,
+        site: row.get(2)?,
+        engine: row.get(3)?,
+        status: row.get(4)?,
+        title: row.get(5)?,
+        kind: row.get(6)?,
+        received: row.get(7)?,
+        total: row.get(8)?,
+        files_done: row.get(9)?,
+        speed: row.get(10)?,
+        eta: row.get(11)?,
+        error_kind: row.get(12)?,
+        error: row.get(13)?,
+        created_at: row.get(14)?,
+        finished_at: row.get(15)?,
+        files: Vec::new(),
+    })
+}
+
+pub fn insert(
+    conn: &Connection,
+    id: &str,
+    url: &str,
+    site: &str,
+    engine: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO downloads (id, url, site, engine, status, created_at) VALUES (?1, ?2, ?3, ?4, 'queued', ?5)",
+        params![id, url, site, engine, now()],
+    )?;
+    Ok(())
+}
+
+/// Every download, oldest first, with its files. The list is bounded by what
+/// one person queues; finished entries leave it when removed.
+pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Download>> {
+    let mut items: Vec<Download> = conn
+        .prepare(&format!(
+            "SELECT {COLUMNS} FROM downloads ORDER BY created_at, rowid"
+        ))?
+        .query_map([], download)?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut files = conn.prepare("SELECT download_id, path, size FROM files ORDER BY path")?;
+    let rows = files.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            File {
+                path: row.get(1)?,
+                size: row.get(2)?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (id, file) = row?;
+        if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+            item.files.push(file);
+        }
+    }
+    Ok(items)
+}
+
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Download>> {
+    let item = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM downloads WHERE id = ?1"),
+            [id],
+            download,
+        )
+        .optional()?;
+    let Some(mut item) = item else {
+        return Ok(None);
+    };
+    item.files = conn
+        .prepare("SELECT path, size FROM files WHERE download_id = ?1 ORDER BY path")?
+        .query_map([id], |row| {
+            Ok(File {
+                path: row.get(0)?,
+                size: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(item))
+}
+
+/// The oldest queued download, which starts next.
+pub fn next_queued(conn: &Connection) -> rusqlite::Result<Option<Download>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM downloads WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1"),
+        [],
+        download,
+    )
+    .optional()
+}
+
+/// Sets the status of a download, and clears what the old status left behind.
+pub fn set_status(conn: &Connection, id: &str, status: &str) -> rusqlite::Result<bool> {
+    let finished = (status == "done" || status == "failed").then(now);
+    let changed = conn.execute(
+        "UPDATE downloads SET status = ?2, speed = 0, eta = NULL, finished_at = ?3,
+           error_kind = CASE WHEN ?2 = 'failed' THEN error_kind ELSE NULL END,
+           error = CASE WHEN ?2 = 'failed' THEN error ELSE NULL END
+         WHERE id = ?1",
+        params![id, status, finished],
+    )?;
+    Ok(changed > 0)
+}
+
+pub fn set_engine(conn: &Connection, id: &str, engine: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET engine = ?2 WHERE id = ?1",
+        params![id, engine],
+    )?;
+    Ok(())
+}
+
+pub fn set_info(
+    conn: &Connection,
+    id: &str,
+    title: Option<&str>,
+    kind: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET title = COALESCE(?2, title), kind = ?3 WHERE id = ?1",
+        params![id, title, kind],
+    )?;
+    Ok(())
+}
+
+pub fn set_progress(
+    conn: &Connection,
+    id: &str,
+    received: u64,
+    total: Option<u64>,
+    speed: u64,
+    eta: Option<u64>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET received = ?2, total = ?3, speed = ?4, eta = ?5 WHERE id = ?1",
+        params![
+            id,
+            received as i64,
+            total.map(|t| t as i64),
+            speed as i64,
+            eta.map(|e| e as i64)
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn set_files_done(conn: &Connection, id: &str, count: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET files_done = ?2 WHERE id = ?1",
+        params![id, count],
+    )?;
+    Ok(())
+}
+
+pub fn fail(conn: &Connection, id: &str, kind: &str, message: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET status = 'failed', error_kind = ?2, error = ?3, speed = 0, eta = NULL, finished_at = ?4 WHERE id = ?1",
+        params![id, kind, message, now()],
+    )?;
+    Ok(())
+}
+
+/// Marks a download done with the files it left, in one transaction.
+pub fn finish(
+    conn: &mut Connection,
+    id: &str,
+    files: &[File],
+    title: Option<&str>,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    for file in files {
+        tx.execute(
+            "INSERT OR REPLACE INTO files (download_id, path, size) VALUES (?1, ?2, ?3)",
+            params![id, file.path, file.size],
+        )?;
+    }
+    let total: i64 = files.iter().map(|f| f.size).sum();
+    tx.execute(
+        "UPDATE downloads SET status = 'done', title = COALESCE(title, ?2), received = ?3, total = ?3,
+           files_done = ?4, speed = 0, eta = NULL, error_kind = NULL, error = NULL, finished_at = ?5 WHERE id = ?1",
+        params![id, title, total, files.len() as i64, now()],
+    )?;
+    tx.commit()
+}
+
+pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM downloads WHERE id = ?1", [id])? > 0)
+}
+
+/// Downloads cut short by a restart go back in the queue.
+pub fn requeue_interrupted(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE downloads SET status = 'queued', speed = 0, eta = NULL WHERE status = 'running'",
+        [],
+    )
+}
+
+/// Every stored `cookies.txt` line, or `None`. yt-dlp and gallery-dl send
+/// each cookie only to its own domain, so a short link (`youtu.be`) gets the
+/// cookies of the site it leads to (`youtube.com`).
+pub fn all_cookies(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    let lines = conn
+        .prepare("SELECT value FROM cookies ORDER BY domain")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .concat();
+    Ok((!lines.is_empty()).then_some(lines))
+}
+
+/// The domains that have a cookie. Values never leave the server.
+pub fn cookie_domains(conn: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
+    conn.prepare("SELECT domain, updated_at FROM cookies ORDER BY domain")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// Replaces the cookies of each site in `sites` (site → its lines), in one
+/// transaction: a browser's file names hundreds of sites.
+pub fn set_cookies(
+    conn: &mut Connection,
+    sites: &std::collections::BTreeMap<String, String>,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    let at = now();
+    for (domain, value) in sites {
+        tx.execute(
+            "INSERT INTO cookies (domain, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (domain) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![domain, value, at],
+        )?;
+    }
+    tx.commit()
+}
+
+pub fn delete_all_cookies(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM cookies", [])
+}
+
+pub fn delete_cookie(conn: &Connection, domain: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM cookies WHERE domain = ?1", [domain])? > 0)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn migrate_for_tests(conn: &Connection) {
+        migrate(conn).expect("migrate");
+    }
+
+    fn memory() -> Connection {
+        let conn = Connection::open_in_memory().expect("memory db");
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("pragma");
+        migrate(&conn).expect("migrate");
+        conn
+    }
+
+    #[test]
+    fn migrations_run_once() {
+        let conn = memory();
+        migrate(&conn).expect("second run is a no-op");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("version");
+        assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn queue_runs_oldest_first_and_restart_requeues() {
+        let conn = memory();
+        insert(&conn, "a", "https://a", "a", "yt-dlp").expect("insert");
+        insert(&conn, "b", "https://b", "b", "yt-dlp").expect("insert");
+        assert_eq!(
+            next_queued(&conn).expect("next").map(|d| d.id),
+            Some("a".into())
+        );
+        set_status(&conn, "a", "running").expect("status");
+        assert_eq!(
+            next_queued(&conn).expect("next").map(|d| d.id),
+            Some("b".into())
+        );
+        assert_eq!(requeue_interrupted(&conn).expect("requeue"), 1);
+        assert_eq!(
+            get(&conn, "a").expect("get").map(|d| d.status),
+            Some("queued".into())
+        );
+    }
+
+    #[test]
+    fn a_retry_clears_the_error() {
+        let conn = memory();
+        insert(&conn, "a", "https://a", "a", "yt-dlp").expect("insert");
+        fail(&conn, "a", "login", "Sign in").expect("fail");
+        let failed = get(&conn, "a").expect("get").expect("row");
+        assert_eq!(
+            (failed.error_kind.as_deref(), failed.finished_at.is_some()),
+            (Some("login"), true)
+        );
+        set_status(&conn, "a", "queued").expect("requeue");
+        let queued = get(&conn, "a").expect("get").expect("row");
+        assert_eq!(
+            (queued.error_kind, queued.error, queued.finished_at),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn finish_stores_files_and_delete_removes_them() {
+        let mut conn = memory();
+        insert(&conn, "a", "https://a", "a", "gallery-dl").expect("insert");
+        let files = vec![
+            File {
+                path: "g/1.jpg".into(),
+                size: 10,
+            },
+            File {
+                path: "g/2.jpg".into(),
+                size: 5,
+            },
+        ];
+        finish(&mut conn, "a", &files, Some("Gallery")).expect("finish");
+        let done = &list(&conn).expect("list")[0];
+        assert_eq!(
+            (
+                done.status.as_str(),
+                done.total,
+                done.files_done,
+                done.files.len()
+            ),
+            ("done", Some(15), 2, 2)
+        );
+        assert!(delete(&conn, "a").expect("delete"));
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM files", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(left, 0);
+    }
+
+    fn sites(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(site, lines)| (site.to_string(), lines.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn an_import_replaces_the_sites_it_names_and_keeps_the_others() {
+        let mut conn = memory();
+        assert_eq!(all_cookies(&conn).expect("none"), None);
+        set_cookies(
+            &mut conn,
+            &sites(&[("reddit.com", "a\n"), ("youtube.com", "b\n")]),
+        )
+        .expect("set");
+        set_cookies(&mut conn, &sites(&[("reddit.com", "c\n")])).expect("replace");
+        assert_eq!(all_cookies(&conn).expect("all").as_deref(), Some("c\nb\n"));
+        assert_eq!(cookie_domains(&conn).expect("domains").len(), 2);
+        assert!(delete_cookie(&conn, "reddit.com").expect("delete"));
+        assert!(!delete_cookie(&conn, "reddit.com").expect("delete again"));
+        assert_eq!(delete_all_cookies(&conn).expect("delete all"), 1);
+        assert_eq!(all_cookies(&conn).expect("none left"), None);
+    }
+}

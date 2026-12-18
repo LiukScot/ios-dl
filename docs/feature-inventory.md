@@ -17,8 +17,8 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Share sheet | YTDLnis, Palladium | Share a link from Safari or another app and the download starts. | phase 2 |
 | Clipboard detection | — | Opening the app with a supported link on the clipboard offers to download it. | phase 2 |
 | Shortcuts actions | YTDLnis (Tasker), Palladium | A Shortcuts action takes a URL and starts a download. It cannot set yt-dlp options. | phase 2 |
-| Add through the API | — | `POST` a link to the server and it joins the queue. It cannot set yt-dlp options. | planned |
-| Paste a link | all | Paste a link in the web page and download it. | planned |
+| Add through the API | — | `POST` a link to the server and it joins the queue. It cannot set yt-dlp options. | done |
+| Paste a link | all | Paste a link in the web page and download it. | done |
 | Batch from a list | YTDLnis | Paste or import many links and queue them all. | planned |
 | Playlists and channels | Seal, YTDLnis, Palladium, OVD, 4K+, Stacher | Download a whole playlist or pick items from it. | planned |
 | Subscriptions | YTDLnis, 4K+ | Follow a channel or playlist and get new uploads downloaded. | planned |
@@ -30,7 +30,17 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Magnet links | — | Paste a magnet link and the torrent downloads. | planned |
 | `.torrent` files | — | Drop a `.torrent` file on the page and it downloads. | planned |
 | Pick files | — | Choose which files of a torrent to download. | planned |
-| Seeding limit | — | Stop seeding at a ratio or a time the user set. | planned |
+| VPN status | — | The downloads page shows whether one-dl's traffic leaves through a VPN: on or off. The box replaces "in progress", "queued" and "ready today", so only speed and VPN remain. | planned |
+| Warning without a VPN | — | Adding a torrent with the VPN off says that peers see the server's public address, and starts only after the user confirms. | planned |
+| VPN only | — | On by default: torrents stay stopped without a VPN, unless the user confirms. If the VPN drops, torrent traffic stops instead of leaving through the server's own address. | planned |
+| Seeding status | — | A finished torrent that still uploads shows "seeding", its upload speed, its ratio (uploaded ÷ size) and the total uploaded. The total survives a pause and a restart. | planned |
+| Seeding details | — | A torrent shows how long it has seeded, how many peers are connected and why seeding stopped. | planned |
+| Upload speed | — | The speed box shows download and upload. | planned |
+| Seeding limit | Transmission | Seeding stops at a ratio or after a time, whichever comes first. Defaults: ratio 2.0, 7 days. Both can be changed or turned off in Settings. | planned |
+| Seeding limit per torrent | — | Stop one torrent now, let it seed without limits, or give it its own ratio. | planned |
+| Speed limits | Transmission | Limit total torrent download and upload speed in Settings, without a restart. Default: no limit. | planned |
+| Port check | — | Settings shows whether peers can reach the torrent port from outside. | planned |
+| Delete while seeding | — | Deleting the files of a torrent that is seeding warns that seeding stops. | planned |
 
 ## Format and quality
 
@@ -60,7 +70,7 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | --- | --- | --- | --- |
 | Embed metadata | Seal, YTDLnis, cobalt, Parabolic, OVD | Title, artist and date are in the saved file. | planned |
 | Metadata editor | YTDLnis | Edit the metadata before saving. | planned |
-| Thumbnail | Seal, YTDLnis | Embed the thumbnail or save it apart. | planned |
+| Thumbnail | Seal, YTDLnis | Embed the thumbnail or save it apart. | partial |
 | Subtitles | Seal, YTDLnis, cobalt, Parabolic, OVD, 4K+ | Pick languages; embed or save them. | planned |
 | Chapters | YTDLnis | Embed chapters, or split the file by chapter. | planned |
 | SponsorBlock | Seal, YTDLnis, OVD | Remove sponsor segments or mark them as chapters. | planned |
@@ -70,19 +80,19 @@ feature of the iOS app ([roadmap](roadmap.md)).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. | planned |
-| Parallel downloads | YTDLnis, Parabolic, OVD | Set how many run at once. | planned |
-| Pause and resume | YTDLnis, OVD | Pause a download and resume it later. | planned |
-| Retry | YTDLnis | Retry a failed or cancelled download. | planned |
+| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. The page shows one list: running and paused first, then waiting, then ready with the newest first. Failed downloads sit apart, above it. | done |
+| Parallel downloads | YTDLnis, Parabolic, OVD | Set how many run at once (`ONE_DL_PARALLEL`, default 2); not yet in Settings. | partial |
+| Pause and resume | YTDLnis, OVD | Pause a download and resume it later. | done |
+| Retry | YTDLnis | Retry a failed or cancelled download. | done |
 | Schedule | YTDLnis | Start a download at a date and time. | planned |
 | Search the queue | YTDLnis | Find a download by title. | planned |
-| Background downloads | YTDLnis, Palladium | A download continues after the browser tab is closed. | planned |
+| Background downloads | YTDLnis, Palladium | A download continues after the browser tab is closed. | done |
 
 ## Saving
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Download from the browser | — | Download a finished file to the phone or laptop from the page. | planned |
+| Download from the browser | — | Download a finished file to the phone or laptop from the page. | done |
 | Download folder | — | Finished files go to the server folder set in the container. | planned |
 | Save to Photos | — | Videos, images and GIFs go to Photos; GIFs stay animated. | phase 2 |
 | File name template | YTDLnis, Palladium, cobalt, Parabolic, OVD | Set a template and see a preview of the name. | planned |
@@ -93,9 +103,9 @@ feature of the iOS app ([roadmap](roadmap.md)).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Cookies per site | Palladium | Paste a cookie (for Reddit, `reddit_session`) in Settings; downloads from that site use it. | planned |
+| Cookies per site | Palladium | Downloads from a site use its saved cookies, also through a short link (`youtu.be`). Settings shows how many sites have cookies, finds one by name, and deletes one or all. | done |
 | Sign in inside the app | YTDLnis, Palladium (sideload), 4K+ | Sign in to a site in an in-app browser; its cookies are kept. | phase 2 |
-| Import `cookies.txt` | Palladium, OVD | Import a Netscape cookie file. | planned |
+| Import `cookies.txt` | Palladium, OVD | Upload a Netscape cookie file in Settings; it replaces the cookies of the sites it names. | done |
 | Proxy | 4K+ | Route downloads through a proxy. | planned |
 | YouTube PO token | YTDLnis | YouTube formats that need a PO token download. | planned |
 
@@ -121,11 +131,11 @@ feature of the iOS app ([roadmap](roadmap.md)).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. | planned |
+| GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up and back. All motion stops with Reduce Motion. | done |
 | Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). | planned |
 | Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | phase 2 |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | phase 2 |
 | Live Activity | YTDLnis (live notifications) | Progress shows on the Lock Screen and in the Dynamic Island. | phase 2 |
 | iOS widgets | — | A Home Screen widget shows the queue or pastes a link. | phase 2 |
 | Translations | YTDLnis, Palladium, Parabolic | The interface is in English and Italian at least. | planned |
-| Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). | planned |
+| Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). Done for sign-in. | partial |

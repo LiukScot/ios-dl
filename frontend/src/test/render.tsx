@@ -1,0 +1,46 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, vi } from 'vitest';
+
+// reason: React reads this global to run act() without warnings; the DOM types do not declare it.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mounted: (() => void)[] = [];
+
+afterEach(() => {
+  mounted.splice(0).forEach((unmount) => unmount());
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+/** Mounts `ui` in the page with a fresh query cache; `rerender` swaps it in place. */
+export async function render(ui: ReactNode) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrap = (node: ReactNode) => <QueryClientProvider client={client}>{node}</QueryClientProvider>;
+  await act(async () => root.render(wrap(ui)));
+  mounted.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  return {
+    host,
+    rerender: (node: ReactNode) => act(async () => root.render(wrap(node)))
+  };
+}
+
+/** Answers every request from `routes`, keyed by method and path, with JSON; others get 404. */
+export function serve(routes: Record<string, { status?: number; body: unknown }>) {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    const route = routes[`${init?.method ?? 'GET'} ${path}`];
+    return new Response(JSON.stringify(route?.body ?? { error: 'not found' }), { status: route ? (route.status ?? 200) : 404 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+/** Lets pending requests and the renders they cause finish. */
+export const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));

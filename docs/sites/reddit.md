@@ -43,4 +43,8 @@ On Linux, yt-dlp could not read the Reddit login from Chrome because the
 `secretstorage` module was missing (`failed to decrypt cookie`). With
 `uv tool install yt-dlp --with secretstorage` and
 `--cookies-from-browser chrome` the login works. one-dl does not read
-browser cookies: the user pastes the `reddit_session` cookie in Settings.
+browser cookies: the user uploads a `cookies.txt` exported from the browser
+in Settings.
+
+Checked on 2026-12-18 in the one-dl image: `https://i.redd.it/<id>.jpeg`
+downloads with gallery-dl without cookies.
