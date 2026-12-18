@@ -1,4 +1,4 @@
-version: 1
+version: 2
 - always update version (+1) when editing this file
 
 # Agent instructions
@@ -261,7 +261,7 @@ issues and PRs from being smaller than that cost.
   end-to-end test does not count: coverage reports only unit tests. Before
   the commit, read the unit coverage of each changed file, for example
   `xcodebuild test -scheme ios-dl -destination 'platform=iOS Simulator,name=iPhone 17' -enableCodeCoverage YES -resultBundlePath build/tests.xcresult`
-  then `xcrun xccov view --report --files-for-target ios-dl build/tests.xcresult`,
+  then `xcrun xccov view --report --files-for-target ios-dl.app build/tests.xcresult`,
   and test the changed lines it lists as uncovered. Do not add tests that
   only restate reversible documentation or configuration edits.
 - A fix whose effect is visual or depends on the device (screen size, Dynamic
