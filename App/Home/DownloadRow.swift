@@ -44,6 +44,8 @@ struct DownloadRow: View {
                     .controlSize(.large)
             }
         }
+        // Only a pause or a resume vibrates, not a download that starts or ends on its own.
+        .sensoryFeedback(.tap, trigger: isPaused) { old, new in old != nil && new != nil }
     }
 
     /// Nil when the row has nothing to pause or resume.

@@ -5,6 +5,8 @@ struct PasteBar: View {
     @Binding var text: String
     let onSubmit: (URL) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var added = 0
+    @State private var refused = 0
 
     private var link: URL? { DownloadLink.parse(text) }
 
@@ -45,11 +47,17 @@ struct PasteBar: View {
         .glassEffect(in: .rect(cornerRadius: 26))
         .padding(.horizontal)
         .padding(.bottom, 8)
+        .sensoryFeedback(.tap, trigger: added)
+        .sensoryFeedback(.error, trigger: refused)
     }
 
     private func submit() {
-        guard let link else { return }
+        guard let link else {
+            refused += 1
+            return
+        }
         onSubmit(link)
+        added += 1
         text = ""
     }
 }

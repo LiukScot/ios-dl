@@ -115,4 +115,5 @@ downloaded yet ([docs/home.md](home.md)).
 | Live Activity | YTDLnis (live notifications) | Progress shows on the Lock Screen and in the Dynamic Island. | planned |
 | Widgets | — | A widget shows the queue or pastes a link. | planned |
 | Translations | YTDLnis, Palladium, Parabolic | The app is in English and Italian at least. | partial |
+| Haptic feedback | — | Every tap vibrates briefly; a refused action vibrates differently. | partial |
 | Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). | planned |

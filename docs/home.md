@@ -37,6 +37,15 @@ youtu.be and their subdomains).
 At the accessibility text sizes the Get button moves under the field.
 Dragging the list lowers the keyboard, following the finger.
 
+## Vibration
+
+Every tap answers with the same short, firm vibration
+(`SensoryFeedback.tap`: a solid impact at 0.7 intensity): Get or the
+keyboard's Go when the link is added, pause and resume, and switching tabs.
+A link the bar refuses vibrates with the system error pattern instead, so it
+can be told apart without looking. Scrolling and typing do not vibrate, and
+iOS skips every vibration when System Haptics is off.
+
 ## Not built yet
 
 - No download happens: the queue starts with sample items
