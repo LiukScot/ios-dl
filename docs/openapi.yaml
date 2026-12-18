@@ -1,0 +1,178 @@
+openapi: 3.1.0
+info:
+  title: one-dl
+  version: 0.1.0
+  description: >
+    The HTTP API of the one-dl server, served under /api on the same port as
+    the web page. There is no login: reach the server only from a trusted
+    network. Errors answer with {"error": "<sentence for the user>"}.
+paths:
+  /api/downloads:
+    get:
+      summary: List every download, oldest first.
+      responses:
+        '200':
+          description: The downloads.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Download' }
+    post:
+      summary: Queue a link.
+      description: >
+        Only an http or https link is accepted. It reaches yt-dlp or
+        gallery-dl as a URL argument after `--`; nothing else in the request
+        sets their options.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, examples: ['https://i.redd.it/abc.gif'] }
+      responses:
+        '201':
+          description: The queued download.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}:
+    delete:
+      summary: Remove a download and delete its files from the server.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Removed. }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}/pause:
+    post:
+      summary: Pause a queued or running download. Partial files are kept.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The paused download.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}/resume:
+    post:
+      summary: Put a paused or failed download back in the queue.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The queued download.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}/files/{index}:
+    get:
+      summary: A finished file, as an attachment.
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200': { description: The file. }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}/thumbnail:
+    get:
+      summary: The thumbnail yt-dlp saved, or the first image of an image download.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: The picture. }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/cookies:
+    get:
+      summary: The sites that have cookies. Cookie values are never returned.
+      responses:
+        '200':
+          description: The sites.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [domain, updated_at]
+                  properties:
+                    domain: { type: string, examples: ['reddit.com'] }
+                    updated_at: { type: integer, description: Unix time in seconds. }
+    put:
+      summary: Import a Netscape cookies.txt file.
+      description: Replaces the cookies of every site the file names and returns those sites.
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: { type: string }
+      responses:
+        '200':
+          description: The sites whose cookies were saved.
+          content:
+            application/json:
+              schema: { type: array, items: { type: string } }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete the cookies of every site.
+      responses:
+        '204': { description: Deleted. }
+  /api/cookies/{domain}:
+    delete:
+      summary: Delete the cookies of one site.
+      parameters:
+        - { name: domain, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted. }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: The request was refused.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+  schemas:
+    Download:
+      type: object
+      required: [id, url, site, engine, status, received, files_done, speed, created_at, files]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string }
+        site: { type: string, description: The link's host without www. }
+        engine: { type: string, enum: [yt-dlp, gallery-dl] }
+        status: { type: string, enum: [queued, running, paused, failed, done] }
+        title: { type: [string, 'null'] }
+        kind: { type: [string, 'null'], enum: [video, audio, image, null] }
+        received: { type: integer, description: Bytes received so far. }
+        total: { type: [integer, 'null'], description: Expected bytes, when known. }
+        files_done: { type: integer, description: Files gallery-dl has saved so far. }
+        speed: { type: integer, description: Bytes per second. }
+        eta: { type: [integer, 'null'], description: Seconds left, when known. }
+        error_kind: { type: [string, 'null'], enum: [login, unsupported, other, null] }
+        error: { type: [string, 'null'] }
+        created_at: { type: integer, description: Unix time in seconds. }
+        finished_at: { type: [integer, 'null'] }
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, size]
+            properties:
+              path: { type: string, description: Name inside the download folder. }
+              size: { type: integer }
