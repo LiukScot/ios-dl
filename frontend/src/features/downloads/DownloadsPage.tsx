@@ -1,12 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download as SaveIcon, FileAudio, FileVideo, Image, KeyRound, Link2, Pause, Play, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Download as SaveIcon,
+  FileAudio,
+  FileVideo,
+  Image,
+  KeyRound,
+  Link2,
+  Magnet,
+  Pause,
+  Play,
+  RotateCcw,
+  Trash2
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { api, fileUrl, thumbnailUrl, type Download } from '../../lib/api';
+import { api, fileUrl, thumbnailUrl, type Download, type SeedingChange } from '../../lib/api';
 import { speed } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { navigate } from '../../lib/navigation';
-import { detail, group, percent, title } from './model';
+import { detail, group, percent, title, vpnRule } from './model';
+import { SeedingDetails } from './SeedingDetails';
+import { useAsksFirst, useTorrents } from './useTorrents';
 
 export const DOWNLOADS_KEY = ['downloads'];
 
@@ -16,11 +34,14 @@ export function useDownloads() {
     queryKey: DOWNLOADS_KEY,
     queryFn: api.downloads,
     refetchInterval: (query) =>
-      query.state.data?.some((item) => item.status === 'running' || item.status === 'queued') ? 1000 : 10_000
+      query.state.data?.some((item) => item.status === 'running' || item.status === 'queued' || item.torrent?.activity === 'checking')
+        ? 1000
+        : 10_000
   });
 }
 
 function KindIcon({ item }: { item: Download }) {
+  if (item.torrent) return <Magnet aria-hidden />;
   if (item.status === 'queued' || item.kind === null) return <Link2 aria-hidden />;
   if (item.kind === 'image') return <Image aria-hidden />;
   if (item.kind === 'audio') return <FileAudio aria-hidden />;
@@ -41,8 +62,20 @@ function useActions() {
   const pause = useMutation({ mutationFn: api.pause, onSettled: refresh });
   const resume = useMutation({ mutationFn: api.resume, onSettled: refresh });
   const remove = useMutation({ mutationFn: api.remove, onSettled: refresh });
-  const error = pause.error ?? resume.error ?? remove.error;
-  return { pause: pause.mutate, resume: resume.mutate, remove: remove.mutate, error };
+  const resumeWithoutVpn = useMutation({ mutationFn: api.resumeWithoutVpn, onSettled: refresh });
+  const seeding = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: SeedingChange }) => api.changeSeeding(id, change),
+    onSettled: refresh
+  });
+  const error = pause.error ?? resume.error ?? remove.error ?? resumeWithoutVpn.error ?? seeding.error;
+  return {
+    pause: pause.mutate,
+    resume: resume.mutate,
+    remove: remove.mutate,
+    resumeWithoutVpn: resumeWithoutVpn.mutate,
+    changeSeeding: (id: string, change: SeedingChange) => seeding.mutate({ id, change }),
+    error
+  };
 }
 
 type Actions = ReturnType<typeof useActions>;
@@ -57,9 +90,10 @@ function Thumb({ item }: { item: Download }) {
   );
 }
 
-function Row({ item, children }: { item: Download; children?: ReactNode }) {
+/** `whole` shows the title and the line under it without cutting them. */
+function Row({ item, whole, children }: { item: Download; whole?: boolean; children?: ReactNode }) {
   return (
-    <div className="dl-row">
+    <div className={whole ? 'dl-row dl-wrap' : 'dl-row'}>
       <Thumb item={item} />
       <div className="dl-text">
         <div className="dl-title">{title(item)}</div>
@@ -71,6 +105,7 @@ function Row({ item, children }: { item: Download; children?: ReactNode }) {
 }
 
 function Failed({ item, actions }: { item: Download; actions: Actions }) {
+  const asks = useAsksFirst();
   return (
     <li className="list-group-item">
       <Row item={item} />
@@ -81,10 +116,20 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
             {t('action.addCookie')}
           </button>
         )}
-        <button type="button" className="btn btn-outline-light" onClick={() => actions.resume(item.id)}>
-          <RotateCcw size={18} aria-hidden />
-          {t('action.retry')}
-        </button>
+        {item.error_kind === 'vpn' && asks ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => window.confirm(`${t('torrent.warning.title')} ${t('torrent.warning.text')}`) && actions.resumeWithoutVpn(item.id)}
+          >
+            {t('torrent.retryWithoutVpn')}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-outline-light" onClick={() => actions.resume(item.id)}>
+            <RotateCcw size={18} aria-hidden />
+            {t('action.retry')}
+          </button>
+        )}
         <button type="button" className="btn btn-outline-light" onClick={() => actions.remove(item.id)}>
           <Trash2 size={18} aria-hidden />
           {t('action.remove')}
@@ -138,18 +183,36 @@ function Controls({ item, actions }: { item: Download; actions: Actions }) {
 
 /** One row of the queue, whatever its state. */
 function Item({ item, actions }: { item: Download; actions: Actions }) {
+  const [open, setOpen] = useState(false);
   const value = item.status === 'running' || item.status === 'paused' ? percent(item) : null;
+  const seeding = item.status === 'done' ? item.torrent : null;
   return (
     <li className="list-group-item">
-      <Row item={item}>
-        <Controls item={item} actions={actions} />
+      <Row item={item} whole={open}>
+        {seeding ? (
+          <button
+            type="button"
+            className="dl-icon-button"
+            aria-expanded={open}
+            aria-label={t(open ? 'seeding.hide' : 'seeding.show')}
+            title={t(open ? 'seeding.hide' : 'seeding.show')}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+          </button>
+        ) : (
+          <Controls item={item} actions={actions} />
+        )}
       </Row>
+      {seeding && open && (
+        <SeedingDetails item={item} torrent={seeding} onChange={(change) => actions.changeSeeding(item.id, change)} onRemove={() => actions.remove(item.id)} />
+      )}
       {value !== null && (
         <div className="dl-bar" role="progressbar" aria-label={title(item)} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
           <span style={{ width: `${value}%` }} />
         </div>
       )}
-      {item.status === 'done' && item.files.length > 1 && (
+      {item.status === 'done' && item.files.length > 1 && (!seeding || open) && (
         <ul className="dl-file-links">
           {item.files.map((file, index) => (
             <li key={file.path}>
@@ -173,11 +236,31 @@ function Section({ title: heading, children }: { title: string; children: ReactN
   );
 }
 
-function Tile({ value, label, highlighted }: { value: string | number; label: string; highlighted?: boolean }) {
+function SpeedTile({ down, up }: { down: number; up: number }) {
   return (
-    <div className={highlighted ? 'dl-tile is-highlighted' : 'dl-tile'}>
-      <span className="dl-tile-value">{value}</span>
-      <span className="dl-tile-label">{label}</span>
+    <div className="dl-tile is-highlighted">
+      <span className="dl-tile-label">{t('tiles.speed')}</span>
+      <span className="dl-tile-value">
+        <ArrowDown size={20} aria-hidden />
+        <span className="sr-only">{t('tiles.down')}</span>
+        {speed(down)}
+      </span>
+      <span className="dl-tile-note">
+        <ArrowUp size={14} aria-hidden />
+        <span className="sr-only">{t('tiles.up')}</span>
+        {speed(up)}
+      </span>
+    </div>
+  );
+}
+
+function VpnTile() {
+  const { data } = useTorrents();
+  return (
+    <div className="dl-tile">
+      <span className="dl-tile-label">{t('tiles.vpn')}</span>
+      <span className="dl-tile-value">{data ? t(data.vpn === 'on' ? 'vpn.on' : 'vpn.off') : '–'}</span>
+      <span className="dl-tile-note">{data && vpnRule(data)}</span>
     </div>
   );
 }
@@ -190,10 +273,8 @@ export function DownloadsPage() {
     <>
       <h1 className="dl-heading">{t('downloads.title')}</h1>
       <div className="dl-tiles">
-        <Tile value={speed(groups.speed)} label={t('tiles.speed')} highlighted />
-        <Tile value={groups.running} label={t('tiles.running')} />
-        <Tile value={groups.queued} label={t('tiles.queued')} />
-        <Tile value={groups.readyToday} label={t('tiles.readyToday')} />
+        <SpeedTile down={groups.down} up={groups.up} />
+        <VpnTile />
       </div>
       {error && (
         <p className="dl-detail is-error" role="alert">

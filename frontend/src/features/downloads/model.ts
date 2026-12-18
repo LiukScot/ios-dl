@@ -1,19 +1,18 @@
-import type { Download } from '../../lib/api';
-import { bytes, date, duration, isToday, speed, time } from '../../lib/format';
+import type { Download, Torrent, Torrents } from '../../lib/api';
+import { bytes, duration, percentage, ratio, speed, when } from '../../lib/format';
 import { t, tCount } from '../../lib/i18n';
 
 export interface Groups {
   attention: Download[];
   /** Running and paused, then queued, then ready with the newest first. */
   queue: Download[];
-  running: number;
-  queued: number;
-  speed: number;
-  readyToday: number;
+  /** Bytes per second, all downloads together. */
+  down: number;
+  up: number;
 }
 
 /** Splits the list the server sends into the page's sections. */
-export function group(items: Download[], now = new Date()): Groups {
+export function group(items: Download[]): Groups {
   const by = (status: Download['status'][]) => items.filter((item) => status.includes(item.status));
   const ready = by(['done']).sort((a, b) => (b.finished_at ?? 0) - (a.finished_at ?? 0));
   const active = by(['running', 'paused']);
@@ -21,10 +20,8 @@ export function group(items: Download[], now = new Date()): Groups {
   return {
     attention: by(['failed']),
     queue: [...active, ...queued, ...ready],
-    running: active.filter((item) => item.status === 'running').length,
-    queued: queued.length,
-    speed: active.reduce((sum, item) => sum + (item.status === 'running' ? item.speed : 0), 0),
-    readyToday: ready.filter((item) => item.finished_at !== null && isToday(item.finished_at, now)).length
+    down: active.reduce((sum, item) => sum + (item.status === 'running' ? item.speed : 0), 0),
+    up: items.reduce((sum, item) => sum + (item.torrent?.upload_speed ?? 0), 0)
   };
 }
 
@@ -38,9 +35,72 @@ export function percent(item: Download): number | null {
   return Math.min(100, Math.round((item.received / item.total) * 100));
 }
 
+const size = (item: Download) => item.files.reduce((sum, file) => sum + file.size, 0);
+
+const ACTIVITY = { checking: 'torrent.checking', waiting_for_vpn: 'torrent.waiting' } as const;
+
+function torrentDetail(item: Download, torrent: Torrent): string {
+  const label = t('torrent.label');
+  const busy = torrent.activity === 'checking' || torrent.activity === 'waiting_for_vpn' ? t(ACTIVITY[torrent.activity]) : null;
+  switch (item.status) {
+    case 'queued':
+      return `${t('detail.queued')} · ${label}`;
+    case 'paused':
+      return `${label} · ${t('detail.paused')}`;
+    case 'failed':
+      return item.error_kind === 'vpn' ? t('torrent.error.vpn') : (item.error ?? '');
+    case 'running': {
+      if (busy) return `${label} · ${busy}`;
+      const parts = [label, percentage(percent(item) ?? 0)];
+      if (item.speed > 0) parts.push(speed(item.speed));
+      parts.push(torrent.peers > 0 ? tCount('torrent.peers', torrent.peers) : t('torrent.looking'));
+      return parts.join(' · ');
+    }
+    case 'done':
+      if (torrent.stopped) {
+        const reason = t(`torrent.stopped.${torrent.stopped}`, { ratio: ratio(torrent.ratio) });
+        return [label, bytes(size(item)), reason].join(' · ');
+      }
+      if (busy) return `${t('torrent.seeding')} · ${busy}`;
+      return [t('torrent.seeding'), t('torrent.up', { speed: speed(torrent.upload_speed) }), t('torrent.ratio', { ratio: ratio(torrent.ratio) })].join(' · ');
+  }
+}
+
+/** Whether one of the limits that apply now would end the seeding at once. */
+export const limitReached = ({ ratio_limit, seconds_limit, ratio: reached, seeding_seconds }: Torrent) =>
+  (ratio_limit !== null && reached >= ratio_limit) || (seconds_limit !== null && seeding_seconds >= seconds_limit);
+
+/** Whether a torrent needs the owner's word before it starts. */
+export const asksFirst = (torrents: Torrents) => torrents.vpn === 'unset' && torrents.settings.ask_without_vpn;
+
+/** The small line of the VPN tile: what torrents do in this state. */
+export function vpnRule(torrents: Torrents): string {
+  if (torrents.vpn === 'on') return t('vpn.use');
+  if (torrents.vpn === 'off') return t('vpn.wait');
+  return t(asksFirst(torrents) ? 'vpn.ask' : 'vpn.skip');
+}
+
+/** A number typed with a point or a comma. Empty is null: no limit.
+ *  Anything else is undefined. */
+export function typedNumber(text: string): number | null | undefined {
+  const clean = text.trim().replace(',', '.');
+  if (clean === '') return null;
+  return /^\d*\.?\d+$/.test(clean) ? Number(clean) : undefined;
+}
+
+export type FileKind = 'video' | 'audio' | 'image' | 'other';
+
+export function fileKind(path: string): FileKind {
+  if (/\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv)$/i.test(path)) return 'video';
+  if (/\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(path)) return 'audio';
+  if (/\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(path)) return 'image';
+  return 'other';
+}
+
 /** The line under a download's title. A ready download shows the time it
  *  finished today, or the date it finished before. */
 export function detail(item: Download, now = new Date()): string {
+  if (item.torrent) return torrentDetail(item, item.torrent);
   const parts = [item.site];
   switch (item.status) {
     case 'queued':
@@ -59,13 +119,11 @@ export function detail(item: Download, now = new Date()): string {
         parts.push(t('detail.starting'));
       }
       break;
-    case 'done': {
-      const size = item.files.reduce((sum, file) => sum + file.size, 0);
+    case 'done':
       if (item.files.length > 1) parts.push(tCount('detail.files', item.files.length));
-      parts.push(bytes(size));
-      if (item.finished_at !== null) parts.push(isToday(item.finished_at, now) ? time(item.finished_at) : date(item.finished_at));
+      parts.push(bytes(size(item)));
+      if (item.finished_at !== null) parts.push(when(item.finished_at, now));
       break;
-    }
     case 'failed':
       return item.error_kind === 'login' ? t('error.login') : (item.error ?? '');
   }

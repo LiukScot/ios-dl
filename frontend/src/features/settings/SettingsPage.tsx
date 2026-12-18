@@ -6,6 +6,8 @@ import { api } from '../../lib/api';
 import { date } from '../../lib/format';
 import { t, tCount } from '../../lib/i18n';
 import { findSites, lastUpdate } from './cookies';
+import { ToolsSection } from './ToolsSection';
+import { TorrentsSection } from './TorrentsSection';
 
 const COOKIES_KEY = ['cookies'];
 /** Rows shown for a search; past this the user types more of the name. */
@@ -136,6 +138,8 @@ export function SettingsPage({ site }: { site: string | null }) {
           )}
         </div>
       </section>
+      <TorrentsSection />
+      <ToolsSection />
     </>
   );
 }

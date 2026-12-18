@@ -1,12 +1,25 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState, type AnimationEvent, type FormEvent } from 'react';
+import { FileUp } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type DragEvent, type FormEvent } from 'react';
 
-import { api } from '../../lib/api';
+import { api, ApiError, NEEDS_CONSENT } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { DOWNLOADS_KEY } from './DownloadsPage';
+import { TorrentFiles, VpnWarning } from './TorrentFiles';
 
-/** The form the corner + button opens. Escape or a tap outside closes it.
- *  It rises from the bottom and sinks back before `onClose` unmounts it. */
+/** A magnet link or a .torrent file, to read before choosing its files. */
+interface Source {
+  torrent: string | File;
+  consented: boolean;
+}
+
+const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
+
+const isMagnet = (text: string) => /^\s*magnet:/i.test(text);
+
+/** The panel the corner + button opens, for a link, a magnet or a .torrent
+ *  file. Escape or a tap outside closes it. It rises from the bottom and sinks
+ *  back before `onClose` unmounts it. */
 export function AddSheet({ onClose }: { onClose: () => void }) {
   const [url, setUrl] = useState('');
   const [closing, setClosing] = useState(false);
@@ -15,19 +28,31 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     else setClosing(true);
   }, [onClose]);
   const field = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   // The page re-renders on every poll; the Escape handler reads the newest close without refocusing the field.
   const latestClose = useRef(close);
   latestClose.current = close;
   // A press that starts in the panel and ends on the backdrop (selecting the link) is not a tap outside.
   const pressedOutside = useRef(false);
   const client = useQueryClient();
-  const add = useMutation({
-    mutationFn: api.add,
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: DOWNLOADS_KEY });
-      close();
+  const added = async () => {
+    await client.invalidateQueries({ queryKey: DOWNLOADS_KEY });
+    close();
+  };
+  const add = useMutation({ mutationFn: api.add, onSuccess: added });
+  // Closing the panel ends the search for people who share the magnet.
+  const reading = useRef<AbortController>(null);
+  const read = useMutation({
+    mutationFn: ({ torrent, consented }: Source) => {
+      reading.current?.abort();
+      reading.current = new AbortController();
+      const { signal } = reading.current;
+      return typeof torrent === 'string' ? api.readMagnet(torrent.trim(), consented, signal) : api.readTorrentFile(torrent, signal);
     }
   });
+  const asks = read.error instanceof ApiError && read.error.status === NEEDS_CONSENT;
+  const error = add.error ?? (asks ? null : read.error);
+  const pending = add.isPending || read.isPending;
 
   useEffect(() => {
     field.current?.focus();
@@ -35,7 +60,10 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
       if (event.key === 'Escape') latestClose.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      reading.current?.abort();
+    };
   }, []);
 
   const closed = (event: AnimationEvent) => {
@@ -44,7 +72,22 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    add.mutate(url);
+    add.reset();
+    read.reset();
+    if (isMagnet(url)) read.mutate({ torrent: url, consented: asks });
+    else add.mutate(url);
+  };
+
+  const readFile = (file: File | undefined) => {
+    if (!file || pending) return;
+    add.reset();
+    read.mutate({ torrent: file, consented: false });
+  };
+  // A dragged link is left to the browser, which writes it in the field.
+  const drop = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (!read.data) readFile(event.dataTransfer.files[0]);
   };
 
   return (
@@ -55,41 +98,78 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
         pressedOutside.current = event.target === event.currentTarget;
       }}
       onClick={(event) => pressedOutside.current && event.target === event.currentTarget && close()}
+      onDragOver={(event) => hasFiles(event) && event.preventDefault()}
+      onDrop={drop}
     >
-      <form className="dl-sheet" role="dialog" aria-modal="true" aria-labelledby="add-title" onSubmit={submit} onAnimationEnd={closed}>
-        <h2 id="add-title" className="appearance-group-title">
-          {t('add.title')}
-        </h2>
-        <label className="sr-only" htmlFor="add-url">
-          {t('add.label')}
-        </label>
-        <input
-          id="add-url"
-          ref={field}
-          className="form-control"
-          style={{ height: '3rem', fontSize: '1rem' }}
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          placeholder={t('add.placeholder')}
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          required
-        />
-        {add.error && (
-          <p className="dl-detail is-error" role="alert">
-            {add.error.message}
-          </p>
+      <div className="dl-sheet" role="dialog" aria-modal="true" aria-labelledby="add-title" onAnimationEnd={closed}>
+        {read.data ? (
+          <TorrentFiles draft={read.data} consented={read.variables.consented} onAdded={added} onCancel={close} />
+        ) : (
+          <form onSubmit={submit}>
+            <h2 id="add-title" className="appearance-group-title">
+              {t('add.title')}
+            </h2>
+            <label className="sr-only" htmlFor="add-url">
+              {t('add.label')}
+            </label>
+            <input
+              id="add-url"
+              ref={field}
+              className="form-control"
+              style={{ height: '3rem', fontSize: '1rem' }}
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder={t('add.placeholder')}
+              value={url}
+              disabled={read.isPending}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                // The consent was asked for the link that was there before.
+                if (asks) read.reset();
+              }}
+              required
+            />
+            {read.isPending && typeof read.variables.torrent === 'string' && (
+              <p className="dl-note" role="status" style={{ marginTop: '0.875rem' }}>
+                {t('torrent.reading')}
+              </p>
+            )}
+            {asks && <VpnWarning />}
+            {error && (
+              <p className="dl-detail is-error" role="alert">
+                {error.message}
+              </p>
+            )}
+            {/* No `accept`: iOS greys out the files whose extension it does not know. */}
+            <input
+              ref={picker}
+              type="file"
+              hidden
+              onChange={(event) => {
+                readFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <div className="dl-actions" style={{ marginTop: '1rem' }}>
+              {!asks && (
+                <button type="button" className="btn btn-outline-light" disabled={pending} onClick={() => picker.current?.click()}>
+                  <FileUp size={18} aria-hidden />
+                  {t('torrent.file')}
+                </button>
+              )}
+              <div className="dl-actions" style={{ marginTop: 0, marginLeft: 'auto' }}>
+                <button type="button" className="btn btn-outline-light" onClick={close}>
+                  {t('action.cancel')}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={pending || url.trim() === ''}>
+                  {t(asks ? 'torrent.continue' : 'add.submit')}
+                </button>
+              </div>
+            </div>
+          </form>
         )}
-        <div className="dl-actions" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
-          <button type="button" className="btn btn-outline-light" onClick={close}>
-            {t('action.cancel')}
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={add.isPending || url.trim() === ''}>
-            {t('add.submit')}
-          </button>
-        </div>
-      </form>
+      </div>
     </div>
   );
 }
