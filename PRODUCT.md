@@ -42,6 +42,7 @@ ios-dl saves any media a link points to into Photos or Files, from the share she
 
 - Name: ios-dl, in the family of yt-dlp and gallery-dl.
 - Look: sleek and modern, iOS 26 Liquid Glass.
+- Style: the iOS standard, chosen on 2026-12-18 over a timetable look and a Polaroid look. Screens use the system components (grouped lists, tab bar, toolbars, sheets) and match the care of Apple's own apps such as Files, Music and Podcasts. No custom visual theme.
 - Open: voice and tone were not decided yet.
 
 ## Evidence on Hand

@@ -8,6 +8,8 @@ A feature added to the product must be added here in the same change, and
 its status updated when it ships.
 
 Status: `planned` (nothing built), `partial`, `done`.
+The `partial` rows exist only on the Home screen with sample data: no file is
+downloaded yet ([docs/home.md](home.md)).
 
 ## Input
 
@@ -16,7 +18,7 @@ Status: `planned` (nothing built), `partial`, `done`.
 | Share sheet | YTDLnis, Palladium | Share a link from Safari or another app and the download starts. | planned |
 | Clipboard detection | — | Opening the app with a supported link on the clipboard offers to download it. | planned |
 | Shortcuts actions | YTDLnis (Tasker), Palladium | A Shortcuts action takes a URL and starts a download. It cannot set yt-dlp options. | planned |
-| Paste a link | all | Paste a link in the app and download it. | planned |
+| Paste a link | all | Paste a link in the app and download it. | partial |
 | Batch from a list | YTDLnis | Paste or import many links and queue them all. | planned |
 | Playlists and channels | Seal, YTDLnis, Palladium, OVD, 4K+, Stacher | Download a whole playlist or pick items from it. | planned |
 | Subscriptions | YTDLnis, 4K+ | Follow a channel or playlist and get new uploads downloaded. | planned |
@@ -59,9 +61,9 @@ Status: `planned` (nothing built), `partial`, `done`.
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. | planned |
+| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. | partial |
 | Parallel downloads | YTDLnis, Parabolic, OVD | Set how many run at once. | planned |
-| Pause and resume | YTDLnis, OVD | Pause a download and resume it later. | planned |
+| Pause and resume | YTDLnis, OVD | Pause a download and resume it later. | partial |
 | Retry | YTDLnis | Retry a failed or cancelled download. | planned |
 | Schedule | YTDLnis | Start a download at a date and time. | planned |
 | Search the queue | YTDLnis | Find a download by title. | planned |
@@ -108,9 +110,9 @@ Status: `planned` (nothing built), `partial`, `done`.
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | planned |
+| Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | partial |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | planned |
 | Live Activity | YTDLnis (live notifications) | Progress shows on the Lock Screen and in the Dynamic Island. | planned |
 | Widgets | — | A widget shows the queue or pastes a link. | planned |
-| Translations | YTDLnis, Palladium, Parabolic | The app is in English and Italian at least. | planned |
+| Translations | YTDLnis, Palladium, Parabolic | The app is in English and Italian at least. | partial |
 | Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). | planned |
