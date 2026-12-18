@@ -12,6 +12,7 @@ struct HomeView: View {
                 section("Saved today", queue.saved(on: .now))
             }
             .listStyle(.insetGrouped)
+            .scrollDismissesKeyboard(.interactively)
             .overlay {
                 if queue.items.isEmpty {
                     ContentUnavailableView("Nothing to download", systemImage: "arrow.down.circle",
