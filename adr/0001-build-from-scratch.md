@@ -20,7 +20,7 @@ Swift and Python; v1.5.2 released on 2026-12-08. The owner uses it today.
 
 ## Decision
 
-Build ios-dl from scratch. Palladium's source may be read to learn how it
+Build the app (then ios-dl, now one-dl) from scratch. Palladium's source may be read to learn how it
 solved a problem, but its code is not copied.
 
 ## Alternatives rejected
@@ -37,5 +37,5 @@ solved a problem, but its code is not copied.
 
 - The four runtime risks in [docs/ytdlp-runtime.md](../docs/ytdlp-runtime.md#open-risks)
   must be proved on a real iPhone before features are built on them.
-- Copying Palladium code would make ios-dl GPL-3.0. The app licence is not
+- Copying Palladium code would make one-dl GPL-3.0. The app licence is not
   decided yet.

@@ -1,81 +1,65 @@
 # yt-dlp runtime
 
-How ios-dl runs yt-dlp and gallery-dl on an iPhone, keeps them up to date,
-and turns their results into saved files. Status: proposed; nothing is built
-yet. The research behind it, with sources:
-[docs/research/ytdlp-on-ios.md](research/ytdlp-on-ios.md).
-
-## Why Python
-
-yt-dlp and gallery-dl are Python programs: yt-dlp alone has about 1,800
-site extractors. There is no Swift port, and one would have to follow the
-sites' changes every day. The app therefore embeds a Python interpreter and
-calls them ([ADR 0002](../adr/0002-embedded-python-ytdlp-gallery-dl.md)).
+How the one-dl server runs yt-dlp and gallery-dl, keeps them up to date, and
+turns their results into files. Status: planned for phase 1, step 1
+([roadmap](roadmap.md)). The on-device design for the iOS app (phase 2) is in
+[ADR 0002](../adr/0002-embedded-python-ytdlp-gallery-dl.md) and in this file's
+Git history.
 
 ## Architecture
 
-1. **Interpreter.** CPython (3.13 or later, official iOS support from
-   PEP 730) as an XCFramework built from BeeWare's Python-Apple-support on
-   the GitHub Actions macOS runner. Swift calls it through a small C bridge.
-   Binary extension modules are packaged as frameworks, as the Python iOS
-   guide requires.
-2. **Extraction.** Swift passes a URL to yt-dlp or gallery-dl and receives
-   the metadata: title, formats, media URLs, the headers and cookies the
-   media requests need.
-3. **Transfer.** Swift downloads the bytes with a background `URLSession`,
-   because iOS suspends Python when the app leaves the foreground.
-4. **Merging.** Separate video and audio tracks are merged with
-   AVFoundation (`AVMutableComposition`, passthrough export, re-encode as
-   fallback). ffmpeg is not shipped at first.
-5. **YouTube challenges.** The `yt-dlp-apple-webkit-jsi` plugin solves the
-   JavaScript challenges with Apple's WebKit, because yt-dlp cannot launch
-   Deno, Node or QuickJS as a process on iOS.
-6. **Saving.** PhotoKit for Photos, the app's container for Files.
+1. **Image.** The Docker image ships Python, yt-dlp, gallery-dl, ffmpeg and
+   Deno. yt-dlp needs a JavaScript runtime to solve YouTube's challenges and
+   ffmpeg to merge separate video and audio tracks.
+2. **Processes.** The Rust server starts yt-dlp or gallery-dl as a child
+   process for each download, with arguments it builds itself, and reads
+   progress from their output. Cancelling a download stops the process.
+3. **Cookies.** For a site with a stored login, the server writes a temporary
+   Netscape cookie file readable only by the process, passes it with
+   `--cookies`, and deletes it when the process ends, on success, failure or
+   cancel.
+4. **Files.** Each download writes into a temporary folder and moves the
+   finished files into the download folder, so a half-written file never
+   looks finished.
 
 ## Routing
 
+One function chooses the engine for a link; every path calls it
+(`AGENTS.md` §2).
+
 | Link | Engine |
 | --- | --- |
+| Magnet link or `.torrent` file | Torrent engine ([ADR 0005](../adr/0005-built-in-torrent-engine.md)) |
 | Reddit image, GIF or gallery (`i.redd.it`, `preview.redd.it`, gallery posts) | gallery-dl |
 | Reddit video (`v.redd.it`) | yt-dlp |
-| Any other site | yt-dlp, then gallery-dl when yt-dlp finds no video |
+| Any other link | yt-dlp, then gallery-dl when yt-dlp finds no video |
 
 Site notes: [docs/sites/reddit.md](sites/reddit.md).
 
 ## Updates of yt-dlp and gallery-dl
 
-- The app checks PyPI (or the GitHub release) for a newer version.
-- It downloads the wheel into `Application Support/runtime/<package>/<version>/`.
-- It verifies the SHA-256 against `SHA2-256SUMS` (GitHub) or the PyPI digest,
-  and refuses the update when the check fails.
-- It runs a smoke test (import, version, one extraction) before switching,
-  and keeps the last version that worked for rollback.
-- `yt-dlp-ejs` is pinned to the exact version the installed yt-dlp requires.
-- `yt-dlp -U` does not work for this layout and is not used.
-- The yt-dlp and gallery-dl versions are separate from the app version.
+- Once a day the server asks PyPI for a newer release.
+- It downloads the wheel and installs it into a new folder under the data
+  volume, with pip's `--require-hashes` and the SHA-256 PyPI publishes. A
+  mismatch keeps the current version and shows a message in the interface.
+- It runs a smoke test (import and version) before switching, and keeps the
+  last version that worked for rollback.
+- The versions baked into the image are the fallback when the data volume has
+  none.
+- The yt-dlp and gallery-dl versions are separate from the one-dl version.
 
 ## Security
 
-- External input (share sheet, Shortcuts, clipboard, URL schemes) passes only
-  a URL. It never sets yt-dlp or gallery-dl options. YTDLnis 1.8.4 and
-  earlier let a website pass a `COMMAND` extra into yt-dlp arguments, which
-  ran code in the app ([SonarSource](https://www.sonarsource.com/blog/ytdlnis-argument-injection-rce/)).
-- Cookies live in the Keychain and are never logged.
+- A link from the interface or the API reaches yt-dlp and gallery-dl only as a
+  URL argument after `--`. Nothing from outside sets their options. YTDLnis
+  1.8.4 and earlier let a website pass yt-dlp arguments, which ran code
+  ([SonarSource](https://www.sonarsource.com/blog/ytdlnis-argument-injection-rce/)).
+- Cookies live in the database and in short-lived files readable only by the
+  process. They are never logged.
 
 ## Open risks
 
-Each one is checked on a real iPhone, signed by the owner's sideload
-provider, before the design depends on it.
-
-1. Python imports packages from a writable folder at runtime.
-2. `yt-dlp-apple-webkit-jsi` solves YouTube challenges on device. Without it
-   some YouTube formats are missing.
-3. AVFoundation merges the codecs real sites serve (H.264, VP9, AV1 with AAC
-   or Opus). Passthrough export has known failures.
-4. The sideload provider keeps the entitlements the app needs: background
-   modes, Live Activities, App Groups (for a share extension).
-5. Background `URLSession` transfers can be delayed by hours.
-6. C extensions (`pycryptodomex`, `curl_cffi`, `brotli`) build for iOS, or
-   the features that need them are disabled with a visible message.
-7. Licences: gallery-dl is GPL-2.0-only; a GPL ffmpeg build would make the
-   app GPL. The app licence is not decided yet.
+1. Download speed and progress parsing differ between yt-dlp and gallery-dl
+   output; the progress bar may need per-engine parsing.
+2. Licences: gallery-dl is GPL-2.0-only and is called as a separate program,
+   not linked. The one-dl licence is not decided yet.

@@ -1,6 +1,6 @@
 # Reddit
 
-How Reddit serves media, and what ios-dl must do to save it. Findings were
+How Reddit serves media, and what one-dl must do to save it. Findings were
 verified on 2026-12-18 with `curl` and yt-dlp 2026.12.12 against a public
 GIF post.
 
@@ -27,7 +27,7 @@ GIF post.
   extractor, which follows the browser redirect to `reddit.com/media?url=…`
   and fails with `Unsupported URL`. yt-dlp does not save images.
 
-## What ios-dl does
+## What one-dl does
 
 - Post links: read the post JSON with the stored `reddit_session` cookie.
 - Image, GIF and gallery posts: gallery-dl, whose Reddit extractor covers
@@ -42,4 +42,5 @@ GIF post.
 On Linux, yt-dlp could not read the Reddit login from Chrome because the
 `secretstorage` module was missing (`failed to decrypt cookie`). With
 `uv tool install yt-dlp --with secretstorage` and
-`--cookies-from-browser chrome` the login works. This does not apply to iOS.
+`--cookies-from-browser chrome` the login works. one-dl does not read
+browser cookies: the user pastes the `reddit_session` cookie in Settings.

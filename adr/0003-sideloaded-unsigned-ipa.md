@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted for phase 2 only. Phase 1 is a server
+([ADR 0004](0004-server-first.md)).
 
 ## Date
 
