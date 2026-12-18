@@ -34,4 +34,22 @@ final class HomeUITests: XCTestCase {
         }
         XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
+
+    /// Dragging the list down must lower the keyboard that the link field opened.
+    @MainActor
+    func testDraggingTheListLowersTheKeyboard() {
+        let app = XCUIApplication()
+        app.launch()
+
+        let field = app.textFields["linkField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "The simulator must show the software keyboard for this test to mean anything")
+
+        app.collectionViews.firstMatch.swipeDown()
+
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
+        wait(for: [gone], timeout: 5)
+    }
 }

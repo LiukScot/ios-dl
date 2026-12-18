@@ -35,10 +35,11 @@ move. Until the site reports a title, the row shows host, path and query
 youtu.be and their subdomains).
 
 At the accessibility text sizes the Get button moves under the field.
+Dragging the list lowers the keyboard, following the finger.
 
 ## Not built yet
 
 - No download happens: the queue starts with sample items
   (`SampleQueue`), and a pasted link stays queued.
-- Signing in to a site, the settings button, the Library and History tabs.
-  Library and History say they are not available in this test build.
+- Signing in to a site, and the Library, History and Settings tabs. Those
+  three tabs say they are not available in this test build.

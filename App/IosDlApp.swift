@@ -16,6 +16,9 @@ struct IosDlApp: App {
                 Tab("History", systemImage: "clock") {
                     NotYetView(title: "History", systemImage: "clock")
                 }
+                Tab("Settings", systemImage: "gearshape") {
+                    NotYetView(title: "Settings", systemImage: "gearshape")
+                }
             }
         }
     }

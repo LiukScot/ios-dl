@@ -32,7 +32,7 @@ struct PasteBar: View {
                 } icon: {
                     Image(systemName: "link").foregroundStyle(.secondary)
                 }
-                Button("Get", action: submit)
+                Button("Get", systemImage: "arrow.down", action: submit)
                     .buttonStyle(.glassProminent)
                     .disabled(link == nil)
                     .accessibilityIdentifier("getButton")
