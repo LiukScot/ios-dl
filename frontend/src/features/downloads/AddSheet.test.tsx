@@ -138,6 +138,19 @@ describe('AddSheet', () => {
       expect(posts(fetch)).toHaveLength(1);
     });
 
+    it('starts a line on Enter with a touch keyboard, which has no Shift+Enter', async () => {
+      const fetch = serve(routes());
+      const real = window.matchMedia.bind(window);
+      vi.spyOn(window, 'matchMedia').mockImplementation((query) => (query === '(pointer: coarse)' ? Object.assign(new EventTarget(), { matches: true }) as MediaQueryList : real(query)));
+      await render(<AddSheet onClose={() => {}} />);
+      type(field(), 'https://ex.ample/1');
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      act(() => void field().dispatchEvent(enter));
+      await settle();
+      expect(enter.defaultPrevented).toBe(false);
+      expect(posts(fetch)).toEqual([]);
+    });
+
     it('shows the videos of a playlist and adds the chosen ones', async () => {
       const fetch = serve(routes());
       await render(<AddSheet onClose={() => {}} />);

@@ -50,6 +50,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
     else setClosing(true);
   }, [onClose]);
+  const touch = window.matchMedia('(pointer: coarse)').matches;
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // The page re-renders on every poll; the Escape handler reads the newest close without refocusing the field.
@@ -184,7 +185,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
               rows={Math.min(Math.max(text.split('\n').length, 1), FIELD_LINES)}
               wrap="off"
               inputMode="url"
-              enterKeyHint="go"
+              enterKeyHint={touch ? 'enter' : 'go'}
               autoComplete="off"
               autoCapitalize="off"
               autoCorrect="off"
@@ -192,9 +193,9 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
               placeholder={t('add.placeholder')}
               value={text}
               disabled={read.isPending || list.isPending}
-              // Lists of links are pasted: Enter sends them, and Shift+Enter starts a line.
+              // A touch keyboard has no Shift+Enter: there Enter starts a line and only the button sends.
               onKeyDown={(event) => {
-                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                if (touch || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
               }}

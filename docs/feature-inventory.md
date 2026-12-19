@@ -20,7 +20,7 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Shortcuts actions | YTDLnis (Tasker), Palladium | A Shortcuts action takes a URL and starts a download. It cannot set yt-dlp options. | phase 2 |
 | Add through the API | — | `POST` a link to the server and it joins the queue. It cannot set yt-dlp options. | done |
 | Paste a link | all | Paste a link in the web page and download it. | done |
-| Batch from a list | YTDLnis | Paste up to 500 links, one per line, and queue them all with the same choices. A line that is not a link is named and nothing is added. Importing a file of links is not built. | partial |
+| Batch from a list | YTDLnis | Paste up to 500 links, one per line, and queue them all with the same choices. Enter sends them and Shift+Enter starts a line; on a touch screen Enter starts a line and the button sends. A line that is not a link is named and nothing is added. Importing a file of links is not built. | partial |
 | Playlists and channels | Seal, YTDLnis, Palladium, OVD, 4K+, Stacher | Paste the link of a playlist or channel and pick its videos from a list of at most 500. A video opened from a playlist downloads alone, and the panel offers the others ([how](ytdlp-runtime.md#playlists-and-many-links)). | done |
 | Subscriptions | YTDLnis, 4K+ | Follow a channel or playlist and get new uploads downloaded. | planned |
 
