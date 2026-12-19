@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::choices::Choices;
 use crate::routing::Engine;
 
 /// The line yt-dlp prints for each progress step (`--progress-template`).
@@ -19,6 +20,7 @@ const INFO_TAG: &str = "[one-dl-info]";
 pub fn args(
     engine: Engine,
     link: &str,
+    choices: &Choices,
     work_dir: &Path,
     cookie_file: Option<&Path>,
 ) -> Vec<String> {
@@ -49,6 +51,9 @@ pub fn args(
         ],
         Engine::GalleryDl => vec!["--directory".into(), dir],
     };
+    if engine == Engine::YtDlp {
+        args.extend(choices.args());
+    }
     if let Some(file) = cookie_file {
         args.push("--cookies".into());
         args.push(file.display().to_string());
@@ -133,6 +138,9 @@ pub enum Failure {
     Login,
     /// The engine does not handle this link: try the other engine.
     Unsupported,
+    /// The file cannot be turned into the chosen format: the fix is another
+    /// choice.
+    Format,
     Other,
 }
 
@@ -141,6 +149,7 @@ impl Failure {
         match self {
             Failure::Login => "login",
             Failure::Unsupported => "unsupported",
+            Failure::Format => "format",
             Failure::Other => "other",
         }
     }
@@ -167,6 +176,8 @@ pub fn classify(stderr: &str) -> Failure {
         Failure::Login
     } else if UNSUPPORTED.iter().any(|needle| text.contains(needle)) {
         Failure::Unsupported
+    } else if text.contains("postprocessing: ") {
+        Failure::Format
     } else {
         Failure::Other
     }
@@ -243,6 +254,7 @@ mod tests {
             let args = args(
                 engine,
                 "--exec=rm",
+                &Choices::default(),
                 Path::new("/w"),
                 Some(Path::new("/c.txt")),
             );
@@ -258,15 +270,29 @@ mod tests {
 
     #[test]
     fn yt_dlp_shows_progress_although_print_makes_it_quiet() {
-        let args = args(Engine::YtDlp, "https://x", Path::new("/w"), None);
+        let args = args(
+            Engine::YtDlp,
+            "https://x",
+            &Choices::default(),
+            Path::new("/w"),
+            None,
+        );
         assert!(args.contains(&"--print".to_string()));
         assert!(args.contains(&"--progress".to_string()));
     }
 
     #[test]
     fn no_cookie_option_without_a_cookie() {
-        assert!(!args(Engine::YtDlp, "https://x", Path::new("/w"), None)
-            .contains(&"--cookies".to_string()));
+        let args = |engine| {
+            let choices = Choices::default();
+            args(engine, "https://x", &choices, Path::new("/w"), None)
+        };
+        assert!(!args(Engine::YtDlp).contains(&"--cookies".to_string()));
+        assert_eq!(
+            args(Engine::GalleryDl),
+            ["--directory", "/w", "--", "https://x"],
+            "the choices are yt-dlp's alone"
+        );
     }
 
     #[test]
@@ -337,6 +363,15 @@ mod tests {
         assert_eq!(
             classify("ERROR: Unsupported URL: https://i.redd.it/a.gif"),
             Failure::Unsupported
+        );
+        assert_eq!(
+            classify("ERROR: Postprocessing: Conversion failed!"),
+            Failure::Format
+        );
+        assert_eq!(
+            classify("ERROR: [youtube] a: Requested format is not available. Use --list-formats"),
+            Failure::Other,
+            "the site sent no video at all: another choice does not help"
         );
         assert_eq!(
             classify("ERROR: unable to download: HTTP Error 500"),

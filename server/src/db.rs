@@ -5,11 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 
+use crate::choices::Choices;
 use crate::torrents::store::{self, Torrent};
 
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("../migrations/0001_downloads.sql"),
     include_str!("../migrations/0002_torrents.sql"),
+    include_str!("../migrations/0003_choices.sql"),
 ];
 
 pub fn now() -> i64 {
@@ -60,6 +62,8 @@ pub struct Download {
     pub finished_at: Option<i64>,
     pub files: Vec<File>,
     pub torrent: Option<Torrent>,
+    #[serde(skip)]
+    pub choices: Choices,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -68,7 +72,7 @@ pub struct File {
     pub size: i64,
 }
 
-const COLUMNS: &str = "id, url, site, engine, status, title, kind, received, total, files_done, speed, eta, error_kind, error, created_at, finished_at";
+const COLUMNS: &str = "id, url, site, engine, status, title, kind, received, total, files_done, speed, eta, error_kind, error, created_at, finished_at, choices";
 
 fn download(row: &Row) -> rusqlite::Result<Download> {
     Ok(Download {
@@ -90,6 +94,7 @@ fn download(row: &Row) -> rusqlite::Result<Download> {
         finished_at: row.get(15)?,
         files: Vec::new(),
         torrent: None,
+        choices: row.get::<_, Option<Choices>>(16)?.unwrap_or_default(),
     })
 }
 
@@ -396,6 +401,20 @@ pub(crate) mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .expect("version");
         assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_link_from_before_the_choices_gets_the_usual_ones() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        for sql in &MIGRATIONS[..2] {
+            conn.execute_batch(sql).expect("old schema");
+        }
+        conn.execute_batch("PRAGMA user_version = 2;")
+            .expect("version");
+        insert(&conn, "old", "https://a", "a", "yt-dlp").expect("insert");
+        migrate(&conn).expect("migrate");
+        let item = next_queued(&conn).expect("next").expect("item");
+        assert_eq!(item.choices, Choices::default());
     }
 
     #[test]

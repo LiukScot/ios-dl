@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::choices::{Choices, Media};
 use crate::db::{self, Download, File};
 use crate::engine::{self, Failure};
 use crate::routing::Engine;
@@ -24,6 +25,10 @@ use crate::torrents::Torrents;
 const STDERR_LIMIT: usize = 64 * 1024;
 /// How often a running download writes its progress to the database.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+/// With less free space than this the disk counts as full. A program that runs
+/// out of space leaves almost none; no video fits in this.
+#[cfg(unix)]
+const FULL_DISK: u64 = 16 * 1024 * 1024;
 /// yt-dlp writes the thumbnail under this name; it is not a downloaded file.
 const THUMBNAIL_STEM: &str = "one-dl-thumbnail";
 
@@ -236,14 +241,31 @@ impl Queue {
         let work = self.config.work_dir(&item.id);
         tokio::fs::create_dir_all(&work).await.map_err(internal)?;
         let mut engine = Engine::parse(&item.engine).unwrap_or(Engine::YtDlp);
+        let mut choices = item.choices;
         loop {
-            match self.run_engine(item, engine, &work, token).await {
+            match self.run_engine(item, engine, &choices, &work, token).await {
                 Err((Failure::Unsupported, _))
                     if engine == Engine::YtDlp && !token.is_cancelled() =>
                 {
                     engine = Engine::GalleryDl;
                     db::set_engine(&self.db(), &item.id, engine.as_str())
                         .map_err(|e| (Failure::Other, e.to_string()))?;
+                }
+                // A broken subtitle must not cost the video, whose file is
+                // still there for a run without subtitles.
+                Err((Failure::Format | Failure::Other, _))
+                    if engine == Engine::YtDlp
+                        && choices.wants_subtitles()
+                        && !token.is_cancelled() =>
+                {
+                    tracing::info!(site = %item.site, "[developer] A download with subtitles failed, trying without them");
+                    choices.subtitles = false;
+                }
+                // yt-dlp says the same for a full disk and for a file that
+                // does not fit the chosen format.
+                #[cfg(unix)]
+                Err((Failure::Format, _)) if disk_is_full(&work) => {
+                    return Err((Failure::Other, "The disk of the server is full.".into()));
                 }
                 Err(failure) => return Err(failure),
                 Ok(()) if token.is_cancelled() => return Ok(()),
@@ -281,6 +303,7 @@ impl Queue {
         &self,
         item: &Download,
         engine: Engine,
+        choices: &Choices,
         work: &Path,
         token: &CancellationToken,
     ) -> Result<(), (Failure, String)> {
@@ -295,7 +318,7 @@ impl Queue {
                 tracing::warn!(%error, "[developer] Could not save the kind of a download");
             }
         }
-        let args = engine::args(engine, &item.url, work, cookie.as_deref());
+        let args = engine::args(engine, &item.url, choices, work, cookie.as_deref());
         let result = self.spawn(item, engine, &args, token).await;
         if let Some(path) = cookie {
             if let Err(error) = tokio::fs::remove_file(&path).await {
@@ -363,7 +386,7 @@ impl Queue {
                     return Ok(());
                 }
                 line = lines.next_line() => match line {
-                    Ok(Some(line)) => self.read_line(&item.id, engine, &line, &mut files_done, &mut last_write),
+                    Ok(Some(line)) => self.read_line(item, engine, &line, &mut files_done, &mut last_write),
                     Ok(None) => break child.wait().await,
                     Err(error) => {
                         tracing::warn!(%error, "[developer] Could not read the program's output");
@@ -385,16 +408,23 @@ impl Queue {
 
     fn read_line(
         &self,
-        id: &str,
+        item: &Download,
         engine: Engine,
         line: &str,
         files_done: &mut i64,
         last_write: &mut Instant,
     ) {
+        let id = item.id.as_str();
         let saved = match engine {
             Engine::YtDlp => {
                 if let Some(info) = engine::parse_info(line) {
-                    db::set_info(&self.db(), id, info.title.as_deref(), info.kind())
+                    // A site without a separate audio track sends the video,
+                    // of which only the audio stays.
+                    let kind = match item.choices.media {
+                        Media::Audio => "audio",
+                        Media::Video => info.kind(),
+                    };
+                    db::set_info(&self.db(), id, info.title.as_deref(), kind)
                 } else if let Some(progress) = engine::parse_progress(line) {
                     if last_write.elapsed() < PROGRESS_INTERVAL {
                         return;
@@ -483,6 +513,17 @@ impl Queue {
                 tracing::warn!(%error, "[developer] Could not delete the work folder of a removed download");
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(unix)]
+fn disk_is_full(path: &Path) -> bool {
+    match rustix::fs::statvfs(path) {
+        Ok(disk) => disk.f_bavail * disk.f_frsize < FULL_DISK,
+        Err(error) => {
+            tracing::warn!(%error, "[developer] Could not read the free space of the disk");
+            false
         }
     }
 }
@@ -610,7 +651,7 @@ pub mod tests {
     }
 
     const FAKE_YT_DLP: &str = r#"#!/bin/sh
-dir=""; cookies=""
+dir=""; cookies=""; all="$*"
 while [ $# -gt 0 ]; do
   case "$1" in
     --paths) dir="$2"; shift ;;
@@ -623,6 +664,11 @@ case "$url" in
   *login*) echo "ERROR: [Reddit] 1: Account authentication is required." >&2; exit 1 ;;
   *image*) echo "ERROR: Unsupported URL: $url" >&2; exit 1 ;;
   *slow*) touch "$dir/Slow.mp4.part"; sleep 30 & echo $! > "$dir/child"; echo $$ > "$dir/pid"; wait; exit 0 ;;
+  *choices*) echo "$all" > "$dir/Arguments.txt" ;;
+  *unfit*) echo "ERROR: Postprocessing: Conversion failed!" >&2; exit 1 ;;
+  *subtitles*)
+    echo run >> "$dir/Film.mp4"
+    case "$all" in *--embed-subs*) echo "ERROR: Did not get any data blocks" >&2; exit 1 ;; esac ;;
   *flood*)
     i=0; while [ $i -lt 5000 ]; do echo "WARNING: line $i, padding to fill the pipe quickly" >&2; i=$((i+1)); done
     echo "ERROR: the real reason" >&2; exit 1 ;;
@@ -760,6 +806,54 @@ echo two > "$2/2.jpg"; echo "$2/2.jpg"
             Some("[Reddit] 1: Account authentication is required.")
         );
 
+        shutdown.cancel();
+        runner.await.expect("runner");
+    }
+
+    #[tokio::test]
+    async fn a_download_runs_with_its_own_choices() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        let audio = Choices {
+            media: Media::Audio,
+            ..Default::default()
+        };
+        add(&queue, "song", "https://ex.ample/choices");
+        crate::choices::set(&queue.db(), "song", &audio).expect("choices");
+        let shutdown = CancellationToken::new();
+        let runner = tokio::spawn(queue.clone().run(shutdown.clone()));
+        let song = wait_for(&queue, "song", "done").await;
+        // The program says it downloads a video: only its sound is kept.
+        assert_eq!(song.kind.as_deref(), Some("audio"));
+        let arguments =
+            std::fs::read_to_string(root.path().join("downloads/Arguments.txt")).expect("file");
+        assert!(arguments.contains("--extract-audio"), "{arguments}");
+        shutdown.cancel();
+        runner.await.expect("runner");
+    }
+
+    #[tokio::test]
+    async fn a_broken_subtitle_does_not_cost_the_video() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        let subtitles = Choices {
+            subtitles: true,
+            ..Default::default()
+        };
+        for (id, url) in [
+            ("film", "https://ex.ample/subtitles"),
+            ("old", "https://ex.ample/unfit"),
+        ] {
+            add(&queue, id, url);
+            crate::choices::set(&queue.db(), id, &subtitles).expect("choices");
+        }
+        let shutdown = CancellationToken::new();
+        let runner = tokio::spawn(queue.clone().run(shutdown.clone()));
+        wait_for(&queue, "film", "done").await;
+        let film = std::fs::read_to_string(root.path().join("downloads/Film.mp4")).expect("file");
+        assert_eq!(film, "run\nrun\n", "the second run goes on from the first");
+        let old = wait_for(&queue, "old", "failed").await;
+        assert_eq!(old.error_kind.as_deref(), Some("format"));
         shutdown.cancel();
         runner.await.expect("runner");
     }

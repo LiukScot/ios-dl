@@ -6,6 +6,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
 mod api;
+mod choices;
 mod db;
 mod engine;
 mod queue;

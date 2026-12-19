@@ -9,6 +9,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
 
+use crate::choices::{self, Choices};
 use crate::db::{self, Download};
 use crate::queue::Queue;
 use crate::routing;
@@ -31,6 +32,7 @@ pub fn router(queue: Queue) -> Router {
             "/api/cookies/{domain}",
             axum::routing::delete(delete_cookie),
         )
+        .route("/api/choices", get(last_choices))
         .route("/api/summary", get(summary))
         .route("/api/tools", get(tools))
         .route("/api/tools/check", post(check_tools))
@@ -89,6 +91,12 @@ async fn summary(State(queue): State<Queue>) -> Result<Json<db::Summary>> {
 #[derive(Deserialize)]
 struct NewDownload {
     url: String,
+    /// Without them, those of the last link.
+    choices: Option<Choices>,
+}
+
+async fn last_choices(State(queue): State<Queue>) -> Result<Json<Choices>> {
+    Ok(Json(choices::last(&queue.db())?))
 }
 
 async fn add(
@@ -104,15 +112,18 @@ async fn add(
     let id = uuid::Uuid::new_v4().to_string();
     let site = routing::site(&url);
     let item = {
-        let conn = queue.db();
-        db::insert(
-            &conn,
-            &id,
-            url.as_str(),
-            &site,
-            routing::first_engine(&url).as_str(),
-        )?;
-        db::get(&conn, &id)?.ok_or_else(not_found)?
+        let mut conn = queue.db();
+        let tx = conn.transaction()?;
+        let engine = routing::first_engine(&url);
+        db::insert(&tx, &id, url.as_str(), &site, engine.as_str())?;
+        let chosen = match body.choices {
+            Some(chosen) => chosen,
+            None => choices::last(&tx)?,
+        };
+        choices::set(&tx, &id, &chosen)?;
+        let item = db::get(&tx, &id)?.ok_or_else(not_found)?;
+        tx.commit()?;
+        item
     };
     queue.wake();
     Ok((StatusCode::CREATED, Json(item)))
@@ -404,6 +415,48 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn the_choices_of_a_link_stay_for_the_next() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        let (_, body) = call(&app, "GET", "/api/choices", None).await;
+        let mut choices: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(
+            choices,
+            serde_json::json!({
+                "media": "video",
+                "quality": "best",
+                "video_format": "mp4",
+                "audio_format": "m4a",
+                "subtitles": false
+            })
+        );
+        choices["media"] = "audio".into();
+        choices["quality"] = "720p".into();
+        for link in [
+            serde_json::json!({"url": "https://ex.ample/1", "choices": choices}),
+            serde_json::json!({"url": "https://ex.ample/2"}),
+        ] {
+            let (status, body) =
+                call(&app, "POST", "/api/downloads", Some(&link.to_string())).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+        let (_, body) = call(&app, "GET", "/api/choices", None).await;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).expect("json"),
+            choices
+        );
+        for item in db::list(&queue.db()).expect("list") {
+            assert_eq!(serde_json::json!(item.choices), choices, "{}", item.url);
+        }
+
+        choices["quality"] = "--exec=rm".into();
+        let link = serde_json::json!({"url": "https://ex.ample/3", "choices": choices});
+        let (status, _) = call(&app, "POST", "/api/downloads", Some(&link.to_string())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(db::list(&queue.db()).expect("list").len(), 2);
     }
 
     #[tokio::test]
