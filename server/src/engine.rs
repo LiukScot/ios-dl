@@ -8,7 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::choices::{Choices, Tags};
-use crate::routing::Engine;
+use crate::routing::{parse_link, wants_browser, Engine};
 
 /// The line yt-dlp prints for each progress step (`--progress-template`).
 const PROGRESS_TAG: &str = "[one-dl-progress]";
@@ -54,6 +54,12 @@ pub fn args(
     };
     if engine == Engine::YtDlp {
         args.extend(choices.args(tags));
+    }
+    if parse_link(link).is_some_and(|url| wants_browser(&url)) {
+        args.extend(match engine {
+            Engine::YtDlp => ["--impersonate".into(), "chrome".into()],
+            Engine::GalleryDl => ["--option".into(), "browser=chrome".into()],
+        });
     }
     if let Some(file) = cookie_file {
         args.push("--cookies".into());
@@ -174,7 +180,7 @@ impl Failure {
 
 pub fn classify(stderr: &str) -> Failure {
     let text = stderr.to_ascii_lowercase();
-    const LOGIN: [&str; 7] = [
+    const LOGIN: [&str; 9] = [
         "account authentication is required",
         "login required",
         "sign in to confirm",
@@ -182,6 +188,9 @@ pub fn classify(stderr: &str) -> Failure {
         "authorizationerror",
         "authrequired",
         "401 unauthorized",
+        // What the two say of a Reddit session that expired, or of none.
+        "unable to access the reddit api",
+        "blocked by network security",
     ];
     const UNSUPPORTED: [&str; 4] = [
         "unsupported url",
@@ -476,7 +485,33 @@ mod tests {
     }
 
     #[test]
+    fn reddit_sees_a_browser_and_other_sites_do_not() {
+        let args = |engine, link| {
+            let choices = Choices::default();
+            args(engine, link, &choices, Tags::All, Path::new("/w"), None).join(" ")
+        };
+        for link in [
+            "https://www.reddit.com/r/a/comments/1/b/",
+            "https://v.redd.it/1",
+        ] {
+            let line = args(Engine::YtDlp, link);
+            assert!(line.contains(" --impersonate chrome -- "), "{line}");
+        }
+        assert_eq!(
+            args(Engine::GalleryDl, "https://i.redd.it/1.jpg"),
+            "--directory /w --option browser=chrome -- https://i.redd.it/1.jpg"
+        );
+        assert!(!args(Engine::YtDlp, "https://notreddit.com/1").contains("--impersonate"));
+    }
+
+    #[test]
     fn failures_are_told_apart() {
+        for stderr in [
+            "ERROR: [Reddit] abc: Your IP address is unable to access the Reddit API",
+            "[reddit][error] \"You've been blocked by network security.\"",
+        ] {
+            assert_eq!(classify(stderr), Failure::Login, "{stderr}");
+        }
         assert_eq!(
             classify("ERROR: [Reddit] abc: Account authentication is required."),
             Failure::Login

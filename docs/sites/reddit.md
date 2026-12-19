@@ -12,6 +12,11 @@ GIF post.
 | `https://i.redd.it/<id>.gif` with `Accept: text/html…` (what a browser sends) | `307` to `https://www.reddit.com/media?url=…`, a page that plays the GIF as a video with no download option | same |
 | `https://i.redd.it/<id>.gif` with `Accept: image/*` | `200 image/gif`, the real file | same |
 
+- The connection must look like a browser's. On 2026-12-19, from one address
+  and with the same valid cookie and headers, Python's `urllib` and
+  `curl_cffi` got the JSON, and yt-dlp's and gallery-dl's default connections
+  got the `403` "Blocked" page. yt-dlp then says `Your IP address is unable to
+  access the Reddit API`, also when the address is fine.
 - The `reddit_session` cookie alone is enough for the JSON API. Other
   cookies are not needed. Tested with an iPhone Safari user agent.
 - The media host (`i.redd.it`) needs no cookie. It only needs an `Accept`
@@ -29,7 +34,13 @@ GIF post.
 
 ## What one-dl does
 
-- Post links: read the post JSON with the stored `reddit_session` cookie.
+- Every link of `reddit.com` and `redd.it`: yt-dlp runs with
+  `--impersonate chrome` and gallery-dl with `--option browser=chrome`. Other
+  sites keep the default connection, because yt-dlp warns that impersonation
+  can slow downloads down.
+- Post links: read the post JSON with the stored `reddit_session` cookie. When
+  Reddit still refuses, the cookie is missing or has expired, and the page asks
+  for it.
 - Image, GIF and gallery posts: gallery-dl, whose Reddit extractor covers
   `i.redd.it`, `preview.redd.it` and galleries (`gallery_data`,
   `media_metadata`). Media requests send `Accept: image/*`.
