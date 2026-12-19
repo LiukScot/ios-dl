@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { download as item } from '../../test/download';
-import { detail, group, percent, title } from './model';
+import { download as item, torrent, torrents } from '../../test/download';
+import { detail, fileKind, group, percent, title, typedNumber, vpnRule } from './model';
 
 const noon = new Date('2026-12-18T12:00:00');
 const at = (iso: string) => new Date(iso).getTime() / 1000;
@@ -15,16 +15,13 @@ describe('group', () => {
         item({ id: 'p', status: 'paused', speed: 50 }),
         item({ id: 'f', status: 'failed' }),
         item({ id: 'old', status: 'done', finished_at: at('2026-12-17T23:00:00') }),
-        item({ id: 'new', status: 'done', finished_at: at('2026-12-18T09:00:00') })
-      ],
-      noon
+        item({ id: 'new', status: 'done', finished_at: at('2026-12-18T09:00:00'), torrent: torrent({ upload_speed: 7 }) })
+      ]
     );
     expect(groups.queue.map((d) => d.id)).toEqual(['r', 'p', 'q', 'new', 'old']);
     expect(groups.attention.map((d) => d.id)).toEqual(['f']);
-    expect(groups.running).toBe(1);
-    expect(groups.queued).toBe(1);
-    expect(groups.speed).toBe(100);
-    expect(groups.readyToday).toBe(1);
+    expect(groups.down).toBe(100);
+    expect(groups.up).toBe(7);
   });
 });
 
@@ -74,5 +71,53 @@ describe('detail', () => {
     const older = item({ status: 'done', finished_at: at('2026-12-10T08:34:00') });
     expect(detail(today, noon)).toMatch(/08:34( AM)?$/);
     expect(detail(older, noon)).toMatch(/Dec 10, 2026$/);
+  });
+});
+
+describe('a torrent', () => {
+  const seeding = { status: 'done' as const, files: [{ path: 'a', size: 3_400_000_000 }] };
+
+  it('says how far it is and who it is getting it from', () => {
+    const running = { status: 'running', received: 38, total: 100 } as const;
+    expect(detail(item({ ...running, speed: 9_200_000, torrent: torrent({ peers: 24 }) }))).toBe('Torrent · 38% · 9.2 MB/s · 24 peers');
+    expect(detail(item({ ...running, torrent: torrent() }))).toBe('Torrent · 38% · looking for peers');
+    expect(detail(item({ ...running, torrent: torrent({ activity: 'waiting_for_vpn' }) }))).toBe('Torrent · waiting for the VPN');
+  });
+
+  it('says what it gives back, then why it stopped', () => {
+    expect(detail(item({ ...seeding, torrent: torrent({ upload_speed: 1_100_000, ratio: 0.84 }) }))).toBe('Seeding · 1.1 MB/s up · ratio 0.84');
+    expect(detail(item({ ...seeding, torrent: torrent({ activity: 'checking' }) }))).toBe('Seeding · checking files');
+    expect(detail(item({ ...seeding, torrent: torrent({ stopped: 'ratio', ratio: 2.01 }) }))).toBe('Torrent · 3.4 GB · seeding stopped: ratio 2.01 reached');
+    // The limit that applies now is not the one that stopped it.
+    expect(detail(item({ ...seeding, torrent: torrent({ stopped: 'ratio', ratio: 2, ratio_limit: 5 }) }))).toContain('ratio 2.0 reached');
+  });
+
+  it('names itself a torrent, never shows an empty site, in the other states', () => {
+    expect(detail(item({ site: '', torrent: torrent() }))).toBe('Queued · Torrent');
+    expect(detail(item({ site: '', status: 'paused', torrent: torrent() }))).toBe('Torrent · paused');
+    expect(detail(item({ status: 'failed', error_kind: 'vpn', torrent: torrent() }))).toContain('no VPN was set up');
+    expect(detail(item({ status: 'failed', error_kind: 'other', error: 'Disk full', torrent: torrent() }))).toBe('Disk full');
+  });
+});
+
+describe('vpnRule', () => {
+  it('says what torrents do in each state', () => {
+    const { settings } = torrents();
+    expect(vpnRule(torrents())).toBe('Torrents ask first');
+    expect(vpnRule(torrents({ settings: { ...settings, ask_without_vpn: false } }))).toBe('Torrents start anyway');
+    expect(vpnRule(torrents({ vpn: 'on' }))).toBe('Torrents use it');
+    expect(vpnRule(torrents({ vpn: 'off' }))).toBe('Torrents wait for it');
+  });
+});
+
+describe('typedNumber', () => {
+  it('reads a comma or a point, empty as no limit, and refuses the rest', () => {
+    expect(['1,5', ' 2.0 ', '', '-1', '1.2.3', 'two', '1e9'].map(typedNumber)).toEqual([1.5, 2, null, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('fileKind', () => {
+  it('follows the extension', () => {
+    expect(['a/Film.MKV', 'b.flac', 'c.jpeg', 'd.zip', 'mp4'].map(fileKind)).toEqual(['video', 'audio', 'image', 'other', 'other']);
   });
 });

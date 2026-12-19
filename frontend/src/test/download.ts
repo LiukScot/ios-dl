@@ -1,4 +1,4 @@
-import type { Download } from '../lib/api';
+import type { Download, Torrent, Torrents } from '../lib/api';
 
 /** A download as the server sends it, queued with no progress; `patch` changes any field. */
 export const download = (patch: Partial<Download> = {}): Download => ({
@@ -19,5 +19,30 @@ export const download = (patch: Partial<Download> = {}): Download => ({
   created_at: 0,
   finished_at: null,
   files: [],
+  torrent: null,
+  ...patch
+});
+
+/** What a torrent has besides its download: seeding with the usual limits. */
+export const torrent = (patch: Partial<Torrent> = {}): Torrent => ({
+  activity: 'active',
+  peers: 0,
+  upload_speed: 0,
+  uploaded: 0,
+  ratio: 0,
+  seeding_seconds: 0,
+  limit: 'settings',
+  ratio_limit: 2,
+  seconds_limit: 7 * 24 * 60 * 60,
+  stopped: null,
+  ...patch
+});
+
+/** The torrent state of a server with no VPN and the first settings. */
+export const torrents = (patch: Partial<Torrents> = {}): Torrents => ({
+  vpn: 'unset',
+  port: 4240,
+  reachable: false,
+  settings: { ask_without_vpn: true, ratio: 2, days: 7, download_limit: null, upload_limit: null },
   ...patch
 });

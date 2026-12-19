@@ -1,8 +1,8 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { download } from '../../test/download';
-import { render, serve, settle } from '../../test/render';
+import { download, torrents } from '../../test/download';
+import { button, render, serve, settle, type } from '../../test/render';
 import { AddSheet } from './AddSheet';
 
 const backdrop = () => document.querySelector<HTMLElement>('.dl-sheet-backdrop')!;
@@ -41,11 +41,7 @@ describe('AddSheet', () => {
     const fetch = serve({ 'POST /api/downloads': { body: download() }, 'GET /api/downloads': { body: [] } });
     const onClose = vi.fn();
     await render(<AddSheet onClose={onClose} />);
-    const field = document.querySelector<HTMLInputElement>('#add-url')!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'https://ex.ample/v');
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    type(document.querySelector('#add-url')!, 'https://ex.ample/v');
     act(() => document.querySelector('form')!.requestSubmit());
     await settle();
     expect(fetch).toHaveBeenCalledWith('/api/downloads', expect.objectContaining({ body: JSON.stringify({ url: 'https://ex.ample/v' }) }));
@@ -59,5 +55,108 @@ describe('AddSheet', () => {
     await render(<AddSheet onClose={vi.fn()} />);
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(backdrop().dataset.closing).toBe('true');
+  });
+
+  describe('with a torrent', () => {
+    const draft = {
+      hash: 'h',
+      name: 'Spring',
+      files: [
+        { index: 0, path: 'Spring.mkv', size: 1_900_000_000 },
+        { index: 1, path: 'Extras.mp4', size: 640_000_000 }
+      ]
+    };
+    const magnet = 'magnet:?xt=urn:btih:abc';
+    const refused = { status: 428, body: { error: 'Confirm to go on.' } };
+    const sent = (fetch: ReturnType<typeof serve>, path: string) =>
+      fetch.mock.calls.filter(([url, init]) => url === path && init?.method === 'POST').map(([, init]) => JSON.parse(init!.body as string));
+    // happy-dom accepts only http and ftp in a URL field, browsers any scheme: the event skips its check.
+    const submit = async () => {
+      act(() => void document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await settle();
+    };
+
+    it('asks before a magnet connects without a VPN, then downloads only the chosen files', async () => {
+      const routes: Parameters<typeof serve>[0] = {
+        'GET /api/torrents': { body: torrents() },
+        'GET /api/downloads': { body: [] },
+        'POST /api/torrents/magnet': refused,
+        'POST /api/torrents': { status: 201, body: download() }
+      };
+      const fetch = serve(routes);
+      await render(<AddSheet onClose={vi.fn()} />);
+      type(document.querySelector('#add-url')!, magnet);
+      await submit();
+      expect(document.querySelector('[role="alert"]')!.textContent).toContain('The VPN is off.');
+      routes['POST /api/torrents/magnet'] = { body: draft };
+      expect(button('Continue without VPN').type).toBe('submit');
+      await submit();
+      expect(sent(fetch, '/api/torrents/magnet').map((body) => body.without_vpn)).toEqual([false, true]);
+
+      // The consent is not asked twice.
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      expect(button('Download').textContent).toBe('Download · 2.5 GB');
+      const switches = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')];
+      act(() => switches[2].click());
+      expect(switches[0].checked).toBe(false);
+      expect(button('Download').textContent).toBe('Download · 1.9 GB');
+      await submit();
+      expect(sent(fetch, '/api/torrents')).toEqual([{ hash: 'h', files: [0], without_vpn: true }]);
+      expect(backdrop().dataset.closing).toBe('true');
+    });
+
+    it('asks again when the magnet changes after the question', async () => {
+      const fetch = serve({ 'POST /api/torrents/magnet': refused });
+      await render(<AddSheet onClose={vi.fn()} />);
+      type(document.querySelector('#add-url')!, magnet);
+      await submit();
+      type(document.querySelector('#add-url')!, `${magnet}d`);
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      await submit();
+      expect(sent(fetch, '/api/torrents/magnet').map((body) => body.without_vpn)).toEqual([false, false]);
+    });
+
+    it('reads a dropped file and shows the warning with its files', async () => {
+      const fetch = serve({ 'GET /api/torrents': { body: torrents() }, 'POST /api/torrents/file': { body: draft } });
+      await render(<AddSheet onClose={vi.fn()} />);
+      const file = new File(['d4:infoe'], 'spring.torrent');
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.assign(drop, { dataTransfer: { files: [file], types: ['Files'] } });
+      act(() => void document.querySelector('.dl-sheet')!.dispatchEvent(drop));
+      await settle();
+      // The files come first, then the panel that shows them asks for the VPN state.
+      await settle();
+      expect(fetch).toHaveBeenCalledWith('/api/torrents/file', expect.objectContaining({ body: file }));
+      expect(document.querySelector('[role="alert"]')!.textContent).toContain('The VPN is off.');
+      expect(button('Download without VPN').disabled).toBe(false);
+      act(() => document.querySelector<HTMLInputElement>('[role="switch"]')!.click());
+      expect(button('Download without VPN').disabled).toBe(true);
+    });
+
+    it('leaves a dragged link to the browser, which writes it in the field', async () => {
+      await render(<AddSheet onClose={vi.fn()} />);
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.assign(drop, { dataTransfer: { files: [], types: ['text/uri-list', 'text/plain'] } });
+      act(() => void document.querySelector('#add-url')!.dispatchEvent(drop));
+      expect(drop.defaultPrevented).toBe(false);
+    });
+
+    it('stops looking for the magnet when the panel goes away', async () => {
+      let signal: AbortSignal | null | undefined;
+      vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+        signal = init.signal;
+        return new Promise(() => {});
+      });
+      const sheet = await render(<AddSheet onClose={vi.fn()} />);
+      type(document.querySelector('#add-url')!, magnet);
+      act(() => void document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      // The request never answers, so settle() would wait for it forever.
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(document.querySelector('[role="status"]')!.textContent).toContain('list of files');
+      });
+      await sheet.rerender(null);
+      expect(signal!.aborted).toBe(true);
+    });
   });
 });

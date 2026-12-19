@@ -7,6 +7,7 @@ import { afterEach, vi } from 'vitest';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mounted: (() => void)[] = [];
+let client: QueryClient;
 
 afterEach(() => {
   mounted.splice(0).forEach((unmount) => unmount());
@@ -19,7 +20,7 @@ export async function render(ui: ReactNode) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrap = (node: ReactNode) => <QueryClientProvider client={client}>{node}</QueryClientProvider>;
   await act(async () => root.render(wrap(ui)));
   mounted.push(() => {
@@ -42,5 +43,28 @@ export function serve(routes: Record<string, { status?: number; body: unknown }>
   return fetch;
 }
 
-/** Lets pending requests and the renders they cause finish. */
-export const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Waits until no request is pending and the renders they cause are done. */
+export const settle = () =>
+  act(async () => {
+    do await tick();
+    while (client.isFetching() + client.isMutating() > 0);
+    // The query library tells the components in a timer of its own.
+    await tick();
+  });
+
+/** Types `text` in a field as a user does, so React sees the change. */
+export function type(field: HTMLInputElement, text: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+/** The button whose text contains `text`. */
+export const button = (text: string) => {
+  const found = [...document.querySelectorAll('button')].find((item) => item.textContent!.includes(text));
+  if (!found) throw new Error(`no button "${text}"`);
+  return found;
+};

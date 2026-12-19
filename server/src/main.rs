@@ -10,11 +10,27 @@ mod db;
 mod engine;
 mod queue;
 mod routing;
+mod tools;
+mod torrents;
 
 use queue::{Config, Queue};
 
+/// The torrent library logs the names and addresses of what it downloads.
+const LOG: &str = "info,librqbit=off";
+
 fn env(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+/// The name of a network interface, or `None` when it is empty.
+fn interface(name: &str) -> Result<Option<String>, String> {
+    let name = name.trim();
+    if name.contains('/') || name.contains(char::is_whitespace) || name.starts_with('.') {
+        return Err(
+            "ONE_DL_VPN_INTERFACE must be the name of a network interface, like wg0".into(),
+        );
+    }
+    Ok((!name.is_empty()).then(|| name.to_string()))
 }
 
 /// Creates `dir` and checks that one-dl can write in it, so a folder it
@@ -35,9 +51,7 @@ fn writable(dir: &Path, what: &str) -> Result<(), String> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(LOG)))
         .init();
 
     let parallel: usize = env("ONE_DL_PARALLEL", "2")
@@ -48,7 +62,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         downloads_dir: PathBuf::from(env("ONE_DL_DOWNLOADS", "/downloads")),
         yt_dlp: PathBuf::from("yt-dlp"),
         gallery_dl: PathBuf::from("gallery-dl"),
+        python: PathBuf::from("python3"),
         parallel: parallel.max(1),
+        vpn_interface: interface(&env("ONE_DL_VPN_INTERFACE", ""))?,
+        torrent_port: env("ONE_DL_TORRENT_PORT", "4240")
+            .parse()
+            .map_err(|_| "ONE_DL_TORRENT_PORT must be a port number, like 4240")?,
     };
     let web = PathBuf::from(env("ONE_DL_WEB", "/app/web"));
     let port: u16 = env("ONE_DL_PORT", "8080")
@@ -74,10 +93,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let queue = Queue::new(config, conn);
+    queue.tools.restore().await;
     let index = ServeFile::new(web.join("index.html"));
     let app = api::router(queue.clone()).fallback_service(ServeDir::new(&web).fallback(index));
 
     let shutdown = CancellationToken::new();
+    let updates = tokio::spawn(queue.tools.clone().run(shutdown.clone()));
+    let torrents = tokio::spawn(queue.clone().run_torrents(shutdown.clone()));
     let runner = tokio::spawn(queue.run(shutdown.clone()));
     let address = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(address).await?;
@@ -93,6 +115,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     shutdown.cancel();
     runner.await?;
+    torrents.await?;
+    updates.await?;
     Ok(())
 }
 
@@ -123,6 +147,15 @@ async fn stop_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_vpn_interface_is_none_and_a_path_is_refused() {
+        assert_eq!(interface(""), Ok(None));
+        assert_eq!(interface(" wg0 "), Ok(Some("wg0".into())));
+        for wrong in ["../wg0", "a b", ".."] {
+            assert!(interface(wrong).is_err(), "{wrong}");
+        }
+    }
 
     #[test]
     fn a_folder_that_cannot_be_written_is_named_with_the_fix() {

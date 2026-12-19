@@ -1,10 +1,16 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 
-const MIGRATIONS: [&str; 1] = [include_str!("../migrations/0001_downloads.sql")];
+use crate::torrents::store::{self, Torrent};
+
+const MIGRATIONS: [&str; 2] = [
+    include_str!("../migrations/0001_downloads.sql"),
+    include_str!("../migrations/0002_torrents.sql"),
+];
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -53,6 +59,7 @@ pub struct Download {
     pub created_at: i64,
     pub finished_at: Option<i64>,
     pub files: Vec<File>,
+    pub torrent: Option<Torrent>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -82,6 +89,7 @@ fn download(row: &Row) -> rusqlite::Result<Download> {
         created_at: row.get(14)?,
         finished_at: row.get(15)?,
         files: Vec::new(),
+        torrent: None,
     })
 }
 
@@ -124,6 +132,7 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Download>> {
             item.files.push(file);
         }
     }
+    store::attach(conn, &mut items)?;
     Ok(items)
 }
 
@@ -147,14 +156,45 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Download>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    store::attach(conn, std::slice::from_mut(&mut item))?;
     Ok(Some(item))
 }
 
-/// The oldest queued download, which starts next.
+/// What the Homepage dashboard shows. Its fields are a public contract
+/// (`docs/homepage-widget.md`).
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Summary {
+    pub active: i64,
+    pub queued: i64,
+    pub failed: i64,
+    /// Bytes per second, all running downloads together.
+    pub speed: i64,
+}
+
+pub fn summary(conn: &Connection) -> rusqlite::Result<Summary> {
+    conn.query_row(
+        "SELECT count(*) FILTER (WHERE status = 'running'),
+                count(*) FILTER (WHERE status = 'queued'),
+                count(*) FILTER (WHERE status = 'failed'),
+                coalesce(sum(speed) FILTER (WHERE status = 'running'), 0)
+         FROM downloads",
+        [],
+        |row| {
+            Ok(Summary {
+                active: row.get(0)?,
+                queued: row.get(1)?,
+                failed: row.get(2)?,
+                speed: row.get(3)?,
+            })
+        },
+    )
+}
+
+/// The oldest queued web download, which starts next.
 pub fn next_queued(conn: &Connection) -> rusqlite::Result<Option<Download>> {
     conn.query_row(
-        &format!("SELECT {COLUMNS} FROM downloads WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1"),
-        [],
+        &format!("SELECT {COLUMNS} FROM downloads WHERE status = 'queued' AND engine <> ?1 ORDER BY created_at, rowid LIMIT 1"),
+        [store::ENGINE],
         download,
     )
     .optional()
@@ -202,8 +242,12 @@ pub fn set_progress(
     speed: u64,
     eta: Option<u64>,
 ) -> rusqlite::Result<()> {
+    // A step saved just after a pause must not bring the speed back.
     conn.execute(
-        "UPDATE downloads SET received = ?2, total = ?3, speed = ?4, eta = ?5 WHERE id = ?1",
+        "UPDATE downloads SET received = ?2, total = ?3,
+           speed = CASE WHEN status = 'running' THEN ?4 ELSE 0 END,
+           eta = CASE WHEN status = 'running' THEN ?5 END
+         WHERE id = ?1",
         params![
             id,
             received as i64,
@@ -252,6 +296,23 @@ pub fn finish(
         params![id, title, total, files.len() as i64, now()],
     )?;
     tx.commit()
+}
+
+/// The names in the download folder that belong to a download in the list.
+/// One whose files were moved away keeps its names: removing it deletes by
+/// name, which must not reach the files of another download.
+pub fn held_names(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    conn.prepare(
+        "SELECT path FROM files
+         UNION
+         SELECT CASE t.folder WHEN '' THEN d.title ELSE t.folder END
+         FROM torrents t JOIN downloads d ON d.id = t.download_id",
+    )?
+    .query_map([], |row| {
+        let path: String = row.get(0)?;
+        Ok(path.split('/').next().unwrap_or(&path).to_string())
+    })?
+    .collect()
 }
 
 pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
@@ -356,6 +417,32 @@ pub(crate) mod tests {
             get(&conn, "a").expect("get").map(|d| d.status),
             Some("queued".into())
         );
+    }
+
+    #[test]
+    fn the_summary_counts_each_state_and_adds_the_speeds() {
+        let conn = memory();
+        let counts = |active, queued, failed, speed| Summary {
+            active,
+            queued,
+            failed,
+            speed,
+        };
+        assert_eq!(summary(&conn).expect("empty"), counts(0, 0, 0, 0));
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            insert(&conn, id, "https://x", "x", "yt-dlp").expect("insert");
+        }
+        for (id, speed) in [("a", 100), ("b", 20), ("c", 7)] {
+            set_status(&conn, id, "running").expect("run");
+            set_progress(&conn, id, 1, None, speed, None).expect("progress");
+        }
+        set_status(&conn, "c", "paused").expect("pause");
+        set_progress(&conn, "c", 2, None, 7, Some(9)).expect("late progress");
+        let paused = get(&conn, "c").expect("get").expect("row");
+        assert_eq!((paused.received, paused.speed, paused.eta), (2, 0, None));
+        fail(&conn, "d", "other", "No").expect("fail");
+        set_status(&conn, "e", "done").expect("done");
+        assert_eq!(summary(&conn).expect("summary"), counts(2, 1, 1, 120));
     }
 
     #[test]

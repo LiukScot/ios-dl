@@ -62,7 +62,9 @@ paths:
   /api/downloads/{id}/resume:
     post:
       summary: Put a paused or failed download back in the queue.
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: without_vpn, in: query, schema: { type: boolean, default: false }, description: Consent for a torrent to use the server's own address. }
       responses:
         '200':
           description: The queued download.
@@ -130,6 +132,165 @@ paths:
       responses:
         '204': { description: Deleted. }
         '404': { $ref: '#/components/responses/Error' }
+  /api/summary:
+    get:
+      summary: Counts and speed for a dashboard such as Homepage.
+      responses:
+        '200':
+          description: The state of the queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active, queued, failed, speed]
+                properties:
+                  active: { type: integer, description: Downloads running now. }
+                  queued: { type: integer, description: Downloads waiting. }
+                  failed: { type: integer, description: Failed downloads not retried or removed. }
+                  speed: { type: integer, description: Total download speed in bytes per second. }
+  /api/tools:
+    get:
+      summary: The yt-dlp and gallery-dl versions in use and the state of their updates.
+      responses:
+        '200':
+          description: The programs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tools' }
+  /api/tools/check:
+    post:
+      summary: Look for new versions now and install them.
+      description: >
+        Answers at once; read `GET /api/tools` until `checking` is false. Does
+        nothing while a check is running.
+      responses:
+        '202':
+          description: The check has started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tools' }
+  /api/downloads/{id}/seeding:
+    patch:
+      summary: Stop or restart the seeding of a torrent, or change what ends it.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                active: { type: boolean, description: Only for a finished torrent. }
+                limit: { type: string, enum: [settings, none, own] }
+                ratio: { type: number, exclusiveMinimum: 0, maximum: 1000, description: Required with the limit `own`. }
+                without_vpn: { type: boolean, description: Consent to use the server's own address. }
+      responses:
+        '200':
+          description: The torrent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/torrents:
+    get:
+      summary: The VPN state, the peer port and the torrent settings.
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vpn, port, reachable, settings]
+                properties:
+                  vpn:
+                    type: string
+                    enum: [unset, 'on', 'off']
+                    description: "`unset`: no VPN is set up. `off`: it is set up and not connected, and torrents wait."
+                  port: { type: integer }
+                  reachable: { type: boolean, description: Whether a peer connected from outside since the server started. }
+                  settings: { $ref: '#/components/schemas/TorrentSettings' }
+    post:
+      summary: Download a torrent read before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash, files]
+              properties:
+                hash: { type: string }
+                files: { type: array, items: { type: integer }, description: The `index` of each file to download. }
+                without_vpn: { type: boolean, default: false, description: Consent to use the server's own address. }
+      responses:
+        '201':
+          description: The queued torrent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Download' }
+        '409': { description: The torrent is already in the list. }
+        '410': { description: The server no longer has the torrent; read it again. }
+        '422': { description: No file was chosen. }
+        '428': { description: No VPN is set up and the consent is missing. }
+  /api/torrents/file:
+    post:
+      summary: Read a `.torrent` file, up to 10 MB. Nothing is downloaded.
+      requestBody:
+        required: true
+        content:
+          application/x-bittorrent:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The torrent and its files.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TorrentDraft' }
+        '413': { $ref: '#/components/responses/Error' }
+        '409': { description: The torrent is already in the list. }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/torrents/magnet:
+    post:
+      summary: Ask the peers of a magnet link for its files. Nothing is downloaded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [magnet]
+              properties:
+                magnet: { type: string }
+                without_vpn: { type: boolean, default: false, description: Consent to use the server's own address. }
+      responses:
+        '200':
+          description: The torrent and its files.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TorrentDraft' }
+        '409': { description: The torrent is already in the list. }
+        '422': { $ref: '#/components/responses/Error' }
+        '428': { description: No VPN is set up and the consent is missing. }
+        '503': { description: The VPN is set up and not connected. }
+        '504': { description: No peer answered. }
+  /api/torrents/settings:
+    put:
+      summary: Replace the torrent settings. They apply at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TorrentSettings' }
+      responses:
+        '200':
+          description: The saved settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TorrentSettings' }
+        '422': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     Id:
@@ -148,26 +309,88 @@ components:
             properties:
               error: { type: string }
   schemas:
+    Tools:
+      type: object
+      required: [tools, checked_at, checking]
+      properties:
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, version, failure]
+            properties:
+              name: { type: string, enum: [yt-dlp, gallery-dl] }
+              version: { type: [string, 'null'], description: The version in use; null when the program does not start. }
+              failure:
+                type: [string, 'null']
+                enum: [unreachable, checksum, install, broken, null]
+                description: Why the last update did not happen. The version in use stays.
+        checked_at: { type: [integer, 'null'], description: Unix time of the last check PyPI answered since the server started. }
+        checking: { type: boolean }
+    TorrentDraft:
+      type: object
+      required: [hash, name, files]
+      properties:
+        hash: { type: string }
+        name: { type: string }
+        files:
+          type: array
+          items:
+            type: object
+            required: [index, path, size]
+            properties:
+              index: { type: integer }
+              path: { type: string }
+              size: { type: integer }
+    TorrentSettings:
+      type: object
+      required: [ask_without_vpn]
+      properties:
+        ask_without_vpn: { type: boolean }
+        ratio: { type: [number, 'null'], exclusiveMinimum: 0, maximum: 1000, description: Null is no limit, here and below. }
+        days: { type: [integer, 'null'], minimum: 1, maximum: 3650 }
+        download_limit: { type: [integer, 'null'], minimum: 100000, description: Bytes per second. }
+        upload_limit: { type: [integer, 'null'], minimum: 100000, description: Bytes per second. }
+    Torrent:
+      type: object
+      required: [activity, peers, upload_speed, uploaded, ratio, seeding_seconds, limit, ratio_limit, seconds_limit, stopped]
+      properties:
+        activity: { type: string, enum: [idle, checking, active, waiting_for_vpn] }
+        peers: { type: integer, description: Connected now. }
+        upload_speed: { type: integer, description: Bytes per second. }
+        uploaded: { type: integer, description: Bytes since the torrent was added. }
+        ratio: { type: number, description: Uploaded bytes divided by the size of the chosen files. }
+        seeding_seconds: { type: integer }
+        limit: { type: string, enum: [settings, none, own] }
+        ratio_limit: { type: [number, 'null'], description: The limit that applies; null for none. }
+        seconds_limit: { type: [integer, 'null'] }
+        stopped:
+          type: [string, 'null']
+          enum: [ratio, time, user, vpn, files, error, null]
+          description: Why a finished torrent no longer seeds.
     Download:
       type: object
-      required: [id, url, site, engine, status, received, files_done, speed, created_at, files]
+      required: [id, url, site, engine, status, received, files_done, speed, created_at, files, torrent]
       properties:
         id: { type: string, format: uuid }
         url: { type: string }
-        site: { type: string, description: The link's host without www. }
-        engine: { type: string, enum: [yt-dlp, gallery-dl] }
+        site: { type: string, description: The link's host without www.; empty for a torrent. }
+        engine: { type: string, enum: [yt-dlp, gallery-dl, torrent] }
         status: { type: string, enum: [queued, running, paused, failed, done] }
         title: { type: [string, 'null'] }
-        kind: { type: [string, 'null'], enum: [video, audio, image, null] }
+        kind: { type: [string, 'null'], enum: [video, audio, image, torrent, null] }
         received: { type: integer, description: Bytes received so far. }
         total: { type: [integer, 'null'], description: Expected bytes, when known. }
         files_done: { type: integer, description: Files gallery-dl has saved so far. }
         speed: { type: integer, description: Bytes per second. }
         eta: { type: [integer, 'null'], description: Seconds left, when known. }
-        error_kind: { type: [string, 'null'], enum: [login, unsupported, other, null] }
+        error_kind: { type: [string, 'null'], enum: [login, unsupported, vpn, other, null], description: "`vpn`: a torrent without the consent to go without one." }
         error: { type: [string, 'null'] }
         created_at: { type: integer, description: Unix time in seconds. }
         finished_at: { type: [integer, 'null'] }
+        torrent:
+          description: Null for downloads of yt-dlp and gallery-dl.
+          oneOf: [{ $ref: '#/components/schemas/Torrent' }, { type: 'null' }]
         files:
           type: array
           items:

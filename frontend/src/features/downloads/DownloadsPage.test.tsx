@@ -1,8 +1,8 @@
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { download } from '../../test/download';
-import { render, serve, settle } from '../../test/render';
+import { download, torrent, torrents } from '../../test/download';
+import { button, render, serve, settle, type } from '../../test/render';
 import { DownloadsPage } from './DownloadsPage';
 
 describe('DownloadsPage', () => {
@@ -43,5 +43,136 @@ describe('DownloadsPage', () => {
     ]);
     const links = [...rows[3].querySelectorAll('.dl-file-links a')].map((link) => link.getAttribute('href'));
     expect(links).toEqual(['/api/downloads/album/files/0', '/api/downloads/album/files/1']);
+  });
+
+  it('shows the VPN state in its tile', async () => {
+    serve({ 'GET /api/downloads': { body: [] }, 'GET /api/torrents': { body: torrents() } });
+    await render(<DownloadsPage />);
+    await settle();
+    expect(document.querySelectorAll('.dl-tile')[1].textContent).toBe('VPNOffTorrents ask first');
+  });
+
+  describe('a finished torrent', () => {
+    const seeding = (patch = {}) =>
+      download({ id: 's', status: 'done', engine: 'torrent', site: '', title: 'Spring', files: [{ path: 'a.mkv', size: 100 }], torrent: torrent(patch) });
+    const open = async (patch = {}, state = {}) => {
+      const fetch = serve({
+        'GET /api/downloads': { body: [seeding(patch)] },
+        'GET /api/torrents': { body: torrents(state) },
+        'PATCH /api/downloads/s/seeding': { body: seeding(patch) }
+      });
+      await render(<DownloadsPage />);
+      await settle();
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="Show details"]')!.click());
+      return () => fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([, init]) => JSON.parse(init!.body as string));
+    };
+    const buttons = () => [...document.querySelectorAll('.dl-actions > *')].map((item) => item.textContent);
+
+    it('opens to its numbers against the limits, and stops on request', async () => {
+      const changes = await open({ ratio: 0.84, uploaded: 1_600_000_000, seeding_seconds: 28 * 3600, peers: 6 });
+      const stats = [...document.querySelectorAll('.dl-stats dd')].map((stat) => stat.textContent);
+      expect(stats).toEqual(['0.84 of 2.0', '1.6 GB', '1 day 4 hr of 7 days', '6 connected']);
+      expect(buttons()).toEqual(['Stop seeding', 'No limit', 'Own ratio', 'Save to this device', 'Delete from the server']);
+      act(() => button('Stop seeding').click());
+      await settle();
+      expect(changes()).toEqual([{ active: false }]);
+    });
+
+    it('seeds on after a limit stopped it, with a ratio of its own', async () => {
+      const changes = await open({ stopped: 'ratio', ratio: 2 });
+      expect(buttons()).not.toContain('Seed again');
+      act(() => button('Own ratio').click());
+      type(document.querySelector('.dl-own-ratio input')!, '3,5');
+      act(() => button('Set').click());
+      await settle();
+      expect(changes()).toEqual([{ limit: 'own', ratio: 3.5, active: true }]);
+    });
+
+    it('seeds again up to a limit raised in Settings', async () => {
+      const changes = await open({ stopped: 'ratio', ratio: 2, ratio_limit: 5 });
+      act(() => button('Seed again').click());
+      await settle();
+      expect(changes()).toEqual([{ active: true }]);
+    });
+
+    it('seeds again through a VPN set up meanwhile, storing no consent', async () => {
+      const changes = await open({ stopped: 'vpn' }, { vpn: 'on' });
+      act(() => button('Seed again').click());
+      await settle();
+      expect(changes()).toEqual([{ active: true }]);
+    });
+
+    it('goes on without a limit or back to the usual ones, restarting only what a limit stopped', async () => {
+      const changes = await open({ stopped: 'time', limit: 'own', ratio_limit: 3, seconds_limit: null });
+      act(() => button('No limit').click());
+      await settle();
+      act(() => button('Limits from Settings').click());
+      await settle();
+      expect(changes()).toEqual([
+        { limit: 'none', active: true },
+        { limit: 'settings', active: true }
+      ]);
+    });
+
+    it('changes the limit of a torrent the user stopped without restarting it', async () => {
+      const changes = await open({ stopped: 'user' });
+      act(() => button('No limit').click());
+      await settle();
+      expect(changes()).toEqual([{ limit: 'none' }]);
+    });
+
+    it('says that deleting it ends the seeding, and deletes only after a yes', async () => {
+      await open();
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      act(() => button('Delete from the server').click());
+      await settle();
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('It also stops seeding.'));
+      const deleted = () => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE');
+      expect(deleted()).toBe(false);
+      confirm.mockReturnValue(true);
+      act(() => button('Delete from the server').click());
+      await settle();
+      expect(deleted()).toBe(true);
+    });
+
+    it('asks before seeding without a VPN', async () => {
+      const changes = await open({ stopped: 'vpn' });
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      act(() => button('Seed without VPN').click());
+      await settle();
+      expect(changes()).toEqual([]);
+      confirm.mockReturnValue(true);
+      act(() => button('Seed without VPN').click());
+      await settle();
+      expect(changes()).toEqual([{ active: true, without_vpn: true }]);
+    });
+
+    it('offers only to delete it once its files are gone', async () => {
+      await open({ stopped: 'files' });
+      expect(buttons()).toEqual(['Delete from the server']);
+    });
+  });
+
+  it('retries through a VPN set up meanwhile, storing no consent', async () => {
+    const item = download({ id: 'v', status: 'failed', error_kind: 'vpn', error: 'No VPN is set up.', torrent: torrent() });
+    const fetch = serve({ 'GET /api/downloads': { body: [item] }, 'GET /api/torrents': { body: torrents({ vpn: 'on' }) }, 'POST /api/downloads/v/resume': { body: item } });
+    await render(<DownloadsPage />);
+    await settle();
+    act(() => button('Retry').click());
+    await settle();
+    expect(fetch).toHaveBeenCalledWith('/api/downloads/v/resume', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('retries a torrent that has no VPN only with the consent', async () => {
+    const item = download({ id: 'v', status: 'failed', error_kind: 'vpn', error: 'No VPN is set up.', torrent: torrent() });
+    const fetch = serve({ 'GET /api/downloads': { body: [item] }, 'POST /api/downloads/v/resume?without_vpn=true': { body: item } });
+    vi.stubGlobal('confirm', () => true);
+    await render(<DownloadsPage />);
+    await settle();
+    act(() => button('Download without VPN').click());
+    await settle();
+    expect(fetch).toHaveBeenCalledWith('/api/downloads/v/resume?without_vpn=true', expect.objectContaining({ method: 'POST' }));
   });
 });
