@@ -1,4 +1,4 @@
-version: 2
+version: 3
 - always update version (+1) when editing this file
 
 # Agent instructions
@@ -319,9 +319,10 @@ issues and PRs from being smaller than that cost.
 - Store cookies and other credentials in the database only. Write them to a
   file only for the one process that needs them, readable by it alone, and
   delete the file when the process ends.
-- External input (the interface, the API) passes only a URL or a torrent.
-  It never sets yt-dlp or gallery-dl options or arguments; the URL goes
-  after `--`.
+- External input passes only a URL or a torrent, plus choices from a fixed
+  list the server defines, such as audio only or at most 1080p. The server
+  turns each choice into arguments itself. Free text never becomes a yt-dlp
+  or gallery-dl option or argument; the URL goes after `--`.
 - Load a downloaded yt-dlp or gallery-dl version only after its SHA-256
   matches the release's published checksum. On a mismatch keep the current
   version and tell the user.

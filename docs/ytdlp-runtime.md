@@ -45,8 +45,9 @@ Git history.
    has ended. The server reads all of a program's error output and keeps the
    last 64 KB.
 7. **Failures.** The last error line is shown to the user. An error that
-   asks for a login becomes "add the cookie"; "Unsupported URL" from yt-dlp
-   retries the link with gallery-dl.
+   asks for a login becomes "add the cookie"; one about the format becomes
+   "choose other options"; "Unsupported URL" from yt-dlp retries the link with
+   gallery-dl.
 
 ## Routing
 
@@ -61,6 +62,36 @@ One function chooses the engine for a link; every path calls it
 | Any other link | yt-dlp, then gallery-dl when yt-dlp finds no video |
 
 Site notes: [docs/sites/reddit.md](sites/reddit.md).
+
+## Choices for a link
+
+The add panel sends choices from a fixed list with the link. They are stored
+with the download, so a retry uses the same ones, and the server proposes those
+of the last link for the next, on every device (`GET /api/choices`). A link sent
+without choices takes the last ones. `server/src/choices.rs` is the only code
+that turns them into yt-dlp arguments. Torrents and gallery-dl ignore them.
+
+| Choice | What it does |
+| --- | --- |
+| Quality, at most | Takes the largest video up to the limit. When the site has only larger ones it takes the smallest of them. The shorter side counts, so a vertical 1080x1920 video is 1080p. |
+| Original | The best the site has, unchanged. |
+| MP4 for iPhone (default) | Prefers H.264 and AAC, in an MP4. YouTube has H.264 only up to 1080p, so 4K needs Original. A site without H.264 gives what it has. |
+| MKV | The original video and audio in an MKV file. |
+| Audio only | The audio track, or the sound of the video on a site that has no separate one. Original and M4A keep the site's audio when it already has that format; a conversion to MP3 is about 190 kbit/s. |
+| Subtitles | English and Italian ones written by the author, inside the video. Automatic ones are left out. A subtitle the site does not send does not stop the video. |
+
+- Nothing is re-encoded except audio: converting a video would keep the server's
+  processor busy for longer than the download.
+- MP4 changes the container of MKV and FLV files only. A WebM stays as it is: its
+  old codecs do not fit in an MP4, and an iPhone would not play them there.
+- A song stays a song, also when the choice is a video format.
+- A file that changes container keeps its own subtitles as text. Subtitles that
+  are pictures, as on a Blu-ray, do not fit in an MP4.
+- A file that cannot be converted fails with the kind `format`, and the page says
+  to choose other options. yt-dlp gives the same message when the disk is full,
+  so the server checks the free space first and then says that.
+- When a run with subtitles fails, the server runs yt-dlp once more without them.
+  The video already downloaded is reused.
 
 ## Updates of yt-dlp and gallery-dl
 
