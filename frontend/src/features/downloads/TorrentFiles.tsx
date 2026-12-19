@@ -24,12 +24,24 @@ export function VpnWarning() {
 
 /** The files of a torrent the server has read: the user picks some and starts
  *  it. `consented` says the user already accepted to go without a VPN. */
-export function TorrentFiles({ draft, consented, onAdded, onCancel }: { draft: Draft; consented: boolean; onAdded: () => Promise<void>; onCancel: () => void }) {
+export function TorrentFiles({
+  draft,
+  consented,
+  incognito,
+  onAdded,
+  onCancel
+}: {
+  draft: Draft;
+  consented: boolean;
+  incognito: boolean;
+  onAdded: () => Promise<void>;
+  onCancel: () => void;
+}) {
   const [chosen, setChosen] = useState(() => new Set(draft.files.map((file) => file.index)));
   const torrents = useTorrents();
   const warn = !consented && torrents.data !== undefined && asksFirst(torrents.data);
   const add = useMutation({
-    mutationFn: () => api.addTorrent(draft.hash, [...chosen], consented || warn),
+    mutationFn: () => api.addTorrent(draft.hash, [...chosen], consented || warn, incognito),
     onSuccess: onAdded
   });
   const heading = useRef<HTMLHeadingElement>(null);

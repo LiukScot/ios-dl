@@ -316,6 +316,7 @@ impl Queue {
         hash: &str,
         chosen: &[usize],
         without_vpn: bool,
+        incognito: bool,
     ) -> Result<Download, Refusal> {
         let bytes = self
             .torrents
@@ -351,6 +352,7 @@ impl Queue {
             folder: &folder,
             selected: &selected,
             without_vpn,
+            incognito,
         };
         let saved = {
             let mut conn = self.db();
@@ -526,7 +528,7 @@ impl Queue {
             if torrent.seeding {
                 store::set_stopped(&conn, &torrent.id, Some(Stopped::Vpn))?;
             } else {
-                db::fail(&conn, &torrent.id, "vpn", "No VPN is set up.")?;
+                db::fail(&conn, &torrent.id, "vpn", "No VPN is set up.", None)?;
             }
         }
         Ok((wanted, settings))
@@ -796,7 +798,7 @@ impl Queue {
             return;
         }
         self.forget(&torrent.id);
-        if let Err(error) = db::fail(&self.db(), &torrent.id, "other", message) {
+        if let Err(error) = db::fail(&self.db(), &torrent.id, "other", message, None) {
             tracing::error!(%error, "[developer] Could not save the result of a torrent");
         }
         // Its place is free for a queued one.

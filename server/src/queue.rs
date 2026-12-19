@@ -19,12 +19,15 @@ use crate::db::{self, Download, File};
 use crate::engine::{self, Failure};
 use crate::routing::Engine;
 use crate::tools::Tools;
-use crate::torrents::Torrents;
+use crate::torrents::{store, Torrents};
 
-/// The most stderr kept from one run, to find the error line.
+/// The most stderr kept from one run, to find the error line and to show it.
 const STDERR_LIMIT: usize = 64 * 1024;
 /// How often a running download writes its progress to the database.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+/// How often finished downloads are checked for files deleted by someone else.
+/// Such a cleanup runs daily at most, so an hour later is soon enough.
+const MISSING_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// With less free space than this the disk counts as full. A program that runs
 /// out of space leaves almost none; no video fits in this.
 #[cfg(unix)]
@@ -86,22 +89,49 @@ impl Config {
 }
 
 /// The cookies one program reads, deleted when this value goes away.
-pub struct CookieFile(PathBuf);
+pub struct CookieFile {
+    path: PathBuf,
+    /// The stored lines it was made from, to hide their values in a log: the
+    /// user can change the stored ones while the program runs.
+    lines: String,
+}
 
 impl CookieFile {
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 }
 
 impl Drop for CookieFile {
     fn drop(&mut self) {
-        match std::fs::remove_file(&self.0) {
+        match std::fs::remove_file(&self.path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 tracing::error!(%error, "[developer] Could not delete a cookie file");
             }
             _ => {}
         }
+    }
+}
+
+/// Why a download failed, for the user.
+struct Failed {
+    kind: Failure,
+    message: String,
+    /// What the program wrote, without links and cookies.
+    log: Option<String>,
+}
+
+impl Failed {
+    fn new(kind: Failure, message: impl Into<String>) -> Self {
+        Failed {
+            kind,
+            message: message.into(),
+            log: None,
+        }
+    }
+
+    fn other(message: impl Into<String>) -> Self {
+        Failed::new(Failure::Other, message)
     }
 }
 
@@ -200,6 +230,8 @@ impl Queue {
     /// running ones and waits for them to clean up.
     pub async fn run(self, shutdown: CancellationToken) {
         let mut runs = JoinSet::new();
+        // The first tick comes at once, for what was deleted while it was off.
+        let mut missing = tokio::time::interval(MISSING_INTERVAL);
         loop {
             loop {
                 match self.start_next(&shutdown) {
@@ -217,6 +249,11 @@ impl Queue {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = self.wake.notified() => {}
+                _ = missing.tick() => {
+                    if let Err(error) = self.remove_missing().await {
+                        tracing::warn!(%error, "[developer] Could not look for downloads whose files are gone");
+                    }
+                }
                 Some(result) = runs.join_next() => {
                     if let Err(error) = result {
                         tracing::error!(%error, "[developer] A download task ended abnormally");
@@ -245,9 +282,16 @@ impl Queue {
             // Pause keeps the partial files so yt-dlp can resume them.
             _ if cancelled => Ok(()),
             Ok(()) => Ok(()),
-            Err((kind, message)) => {
-                tracing::info!(engine = %item.engine, site = %item.site, kind = kind.as_str(), "[developer] A download failed");
-                db::fail(&self.db(), &id, kind.as_str(), &message)
+            Err(failed) => {
+                let kind = failed.kind.as_str();
+                tracing::info!(engine = %item.engine, site = %item.site, kind, "[developer] A download failed");
+                db::fail(
+                    &self.db(),
+                    &id,
+                    kind,
+                    &failed.message,
+                    failed.log.as_deref(),
+                )
             }
         };
         if let Err(error) = saved {
@@ -257,14 +301,14 @@ impl Queue {
     }
 
     /// Runs the engines for one download. Returns why it failed, if it did.
-    async fn attempt(
-        &self,
-        item: &Download,
-        token: &CancellationToken,
-    ) -> Result<(), (Failure, String)> {
+    async fn attempt(&self, item: &Download, token: &CancellationToken) -> Result<(), Failed> {
         let internal = |error: std::io::Error| {
-            (
-                Failure::Other,
+            let kind = match error.kind() {
+                std::io::ErrorKind::StorageFull => Failure::Disk,
+                _ => Failure::Other,
+            };
+            Failed::new(
+                kind,
                 format!("one-dl could not prepare the download: {error}"),
             )
         };
@@ -278,22 +322,30 @@ impl Queue {
                 .run_engine(item, engine, &choices, tags, &work, token)
                 .await
             {
-                Err((Failure::Unsupported, _))
-                    if engine == Engine::YtDlp && !token.is_cancelled() =>
+                Err(failed)
+                    if failed.kind == Failure::Unsupported
+                        && engine == Engine::YtDlp
+                        && !token.is_cancelled() =>
                 {
                     engine = Engine::GalleryDl;
                     db::set_engine(&self.db(), &item.id, engine.as_str())
-                        .map_err(|e| (Failure::Other, e.to_string()))?;
+                        .map_err(|e| Failed::other(e.to_string()))?;
                 }
                 // yt-dlp says the same for a full disk and for a file that
                 // does not fit the chosen format.
                 #[cfg(unix)]
-                Err((Failure::Format, _)) if disk_is_full(&work) => {
-                    return Err((Failure::Other, "The disk of the server is full.".into()));
+                Err(failed) if failed.kind == Failure::Format && disk_is_full(&work) => {
+                    return Err(Failed {
+                        kind: Failure::Disk,
+                        ..failed
+                    });
                 }
                 // The next run goes on from the file this one left.
-                Err((Failure::Format, _))
-                    if engine == Engine::YtDlp && tags != Tags::None && !token.is_cancelled() =>
+                Err(failed)
+                    if failed.kind == Failure::Format
+                        && engine == Engine::YtDlp
+                        && tags != Tags::None
+                        && !token.is_cancelled() =>
                 {
                     tags = match tags {
                         Tags::All => Tags::NoCover,
@@ -303,8 +355,11 @@ impl Queue {
                 }
                 // A broken subtitle must not cost the video, whose file is
                 // still there for a run without subtitles.
-                Err((Failure::Format | Failure::Other, _))
-                    if engine == Engine::YtDlp
+                Err(failed)
+                    if !matches!(
+                        failed.kind,
+                        Failure::Login | Failure::Unsupported | Failure::Disk
+                    ) && engine == Engine::YtDlp
                         && choices.wants_subtitles()
                         && !token.is_cancelled() =>
                 {
@@ -318,10 +373,7 @@ impl Queue {
         }
         let files = self.collect(&item.id, &work).await.map_err(internal)?;
         if files.is_empty() {
-            return Err((
-                Failure::Other,
-                "The download ended without saving a file.".into(),
-            ));
+            return Err(Failed::other("The download ended without saving a file."));
         }
         let title = files.first().map(|file| file.path.clone());
         let finished = db::finish(&mut self.db(), &item.id, &files, title.as_deref());
@@ -335,7 +387,7 @@ impl Queue {
                 };
                 self.remove_files(&finished, true).await;
             }
-            return Err((Failure::Other, error.to_string()));
+            return Err(Failed::other(error.to_string()));
         }
         if let Err(error) = tokio::fs::remove_dir_all(&work).await {
             tracing::warn!(%error, "[developer] Could not remove the work folder of a finished download");
@@ -351,13 +403,11 @@ impl Queue {
         tags: Tags,
         work: &Path,
         token: &CancellationToken,
-    ) -> Result<(), (Failure, String)> {
-        let cookie = self.write_cookie(&item.id).await.map_err(|e| {
-            (
-                Failure::Other,
-                format!("one-dl could not use the cookie: {e}"),
-            )
-        })?;
+    ) -> Result<(), Failed> {
+        let cookie = self
+            .write_cookie(&item.id)
+            .await
+            .map_err(|e| Failed::other(format!("one-dl could not use the cookie: {e}")))?;
         if engine == Engine::GalleryDl {
             if let Err(error) = db::set_info(&self.db(), &item.id, None, "image") {
                 tracing::warn!(%error, "[developer] Could not save the kind of a download");
@@ -365,7 +415,8 @@ impl Queue {
         }
         let file = cookie.as_ref().map(CookieFile::path);
         let args = engine::args(engine, &item.url, choices, tags, work, file);
-        self.spawn(item, engine, &args, token).await
+        let secrets = cookie.as_ref().map_or("", |cookie| &cookie.lines);
+        self.spawn(item, engine, &args, secrets, token).await
     }
 
     /// Writes the stored cookies to a file only the server user can read.
@@ -376,7 +427,10 @@ impl Queue {
             return Ok(None);
         };
         let text = engine::cookie_file(&lines);
-        let cookie = CookieFile(self.config.cookie_path(id));
+        let cookie = CookieFile {
+            path: self.config.cookie_path(id),
+            lines,
+        };
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -388,13 +442,15 @@ impl Queue {
         Ok(Some(cookie))
     }
 
+    /// `secrets` are the cookie lines the program reads.
     async fn spawn(
         &self,
         item: &Download,
         engine: Engine,
         args: &[String],
+        secrets: &str,
         token: &CancellationToken,
-    ) -> Result<(), (Failure, String)> {
+    ) -> Result<(), Failed> {
         let mut command = self.tools.command(engine);
         command
             .args(args)
@@ -405,16 +461,10 @@ impl Queue {
         #[cfg(unix)]
         command.process_group(0);
         let mut child = command.spawn().map_err(|e| {
-            (
-                Failure::Other,
-                format!("one-dl could not start {}: {e}", engine.as_str()),
-            )
+            Failed::other(format!("one-dl could not start {}: {e}", engine.as_str()))
         })?;
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err((
-                Failure::Other,
-                "one-dl could not read the program's output.".into(),
-            ));
+            return Err(Failed::other("one-dl could not read the program's output."));
         };
         let errors = tokio::spawn(read_tail(stderr, STDERR_LIMIT));
         let mut lines = BufReader::new(stdout).lines();
@@ -440,11 +490,18 @@ impl Queue {
         let stderr = errors.await.unwrap_or_default();
         match status {
             Ok(status) if status.success() => Ok(()),
-            Ok(_) => Err((engine::classify(&stderr), engine::error_message(&stderr))),
-            Err(error) => Err((
-                Failure::Other,
-                format!("{} stopped unexpectedly: {error}", engine.as_str()),
-            )),
+            Ok(_) => {
+                let log = engine::redact(stderr.trim(), secrets);
+                Err(Failed {
+                    kind: engine::classify(&stderr),
+                    message: engine::error_message(&log),
+                    log: (!log.is_empty()).then_some(log),
+                })
+            }
+            Err(error) => Err(Failed::other(format!(
+                "{} stopped unexpectedly: {error}",
+                engine.as_str()
+            ))),
         }
     }
 
@@ -531,6 +588,53 @@ impl Queue {
         Ok(files)
     }
 
+    /// Removes a download from the list, stops it and deletes its files.
+    /// Returns whether it was in the list.
+    pub async fn remove(&self, id: &str) -> rusqlite::Result<bool> {
+        let (item, torrent) = {
+            let conn = self.db();
+            let Some(item) = db::get(&conn, id)? else {
+                return Ok(false);
+            };
+            let torrent = store::metainfo(&conn, id)?;
+            db::delete(&conn, id)?;
+            // Under the same lock, so the queue cannot start it in between.
+            self.stop(id);
+            (item, torrent)
+        };
+        match torrent {
+            Some((metainfo, folder)) => {
+                self.remove_torrent(&metainfo, &folder).await;
+                self.torrents.wake();
+            }
+            None => self.remove_files(&item, true).await,
+        }
+        Ok(true)
+    }
+
+    /// Removes the finished downloads of which no file is left. When the
+    /// download folder cannot be read nobody knows what is left, so all stay.
+    pub(crate) async fn remove_missing(&self) -> std::io::Result<()> {
+        let folder = &self.config.downloads_dir;
+        std::fs::read_dir(folder)?;
+        let gone = |file: &File| {
+            std::fs::symlink_metadata(folder.join(&file.path))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        };
+        let items = db::list(&self.db()).map_err(std::io::Error::other)?;
+        let mut removed = 0;
+        for item in items {
+            if item.status == "done" && !item.files.is_empty() && item.files.iter().all(gone) {
+                self.remove(&item.id).await.map_err(std::io::Error::other)?;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            tracing::info!(removed, "Removed downloads whose files are gone");
+        }
+        Ok(())
+    }
+
     /// Removes what a download left on disk: its unfinished run, its
     /// thumbnail and, when `files` is set, its finished files.
     pub async fn remove_files(&self, item: &Download, files: bool) {
@@ -590,10 +694,12 @@ async fn stop_group(child: &mut tokio::process::Child) {
     }
 }
 
-/// Reads to the end and keeps the last `limit` bytes. Reading everything
+/// Reads to the end and keeps the last `limit` bytes, from the start of a
+/// line: the rest of a cut link would not look like one. Reading everything
 /// keeps the program from blocking, or dying, on a full or closed pipe.
 async fn read_tail(mut reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -> String {
     let mut kept = Vec::new();
+    let mut cut = false;
     let mut chunk = [0u8; 8192];
     loop {
         match reader.read(&mut chunk).await {
@@ -602,6 +708,7 @@ async fn read_tail(mut reader: impl tokio::io::AsyncRead + Unpin, limit: usize) 
                 kept.extend_from_slice(&chunk[..n]);
                 if kept.len() > 2 * limit {
                     kept.drain(..kept.len() - limit);
+                    cut = true;
                 }
             }
             Err(error) => {
@@ -611,7 +718,11 @@ async fn read_tail(mut reader: impl tokio::io::AsyncRead + Unpin, limit: usize) 
         }
     }
     let start = kept.len().saturating_sub(limit);
-    String::from_utf8_lossy(&kept[start..]).into_owned()
+    let text = String::from_utf8_lossy(&kept[start..]);
+    match text.split_once('\n') {
+        Some((_, whole)) if cut || start > 0 => whole.to_string(),
+        _ => text.into_owned(),
+    }
 }
 
 fn list_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -710,6 +821,7 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   *login*) echo "ERROR: [Reddit] 1: Account authentication is required." >&2; exit 1 ;;
+  *leak*) echo "ERROR: $url refused $(sed -n 2p "$cookies" | cut -f7): HTTP Error 404: Not Found" >&2; exit 1 ;;
   *image*) echo "ERROR: Unsupported URL: $url" >&2; exit 1 ;;
   *slow*) touch "$dir/Slow.mp4.part"; sleep 30 & echo $! > "$dir/child"; echo $$ > "$dir/pid"; wait; exit 0 ;;
   *playlist*)
@@ -863,6 +975,24 @@ echo two > "$2/2.jpg"; echo "$2/2.jpg"
             login.error.as_deref(),
             Some("[Reddit] 1: Account authentication is required.")
         );
+
+        add(&queue, "leak", "https://ex.ample/leak");
+        queue.wake();
+        let leak = wait_for(&queue, "leak", "failed").await;
+        assert_eq!(
+            (leak.error_kind.as_deref(), leak.has_log),
+            (Some("unavailable"), true)
+        );
+        assert_eq!(
+            db::log(&queue.db(), "leak").expect("log").as_deref(),
+            Some("ERROR: [link] refused [cookie]: HTTP Error 404: Not Found")
+        );
+        assert_eq!(
+            leak.error.as_deref(),
+            Some("[link] refused [cookie]: HTTP Error 404: Not Found")
+        );
+        db::set_status(&queue.db(), "leak", "paused").expect("pause");
+        assert_eq!(db::log(&queue.db(), "leak").expect("log"), None);
 
         shutdown.cancel();
         runner.await.expect("runner");
@@ -1130,7 +1260,71 @@ echo two > "$2/2.jpg"; echo "$2/2.jpg"
     async fn the_tail_of_a_long_output_is_kept() {
         let text = format!("{}\nERROR: last", "x".repeat(300_000));
         let tail = read_tail(text.as_bytes(), 100).await;
-        assert!(tail.ends_with("ERROR: last") && tail.len() == 100, "{tail}");
+        assert_eq!(tail, "ERROR: last", "a cut line is left out");
+    }
+
+    #[tokio::test]
+    async fn a_download_leaves_the_list_when_all_its_files_are_gone() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        let downloads = &queue.config.downloads_dir;
+        std::fs::create_dir_all(downloads).expect("downloads");
+        for id in ["whole", "part", "gone", "waiting"] {
+            add(&queue, id, "https://example.com/1");
+            if id == "waiting" {
+                continue;
+            }
+            let files = ["a", "b"].map(|name| File {
+                path: format!("{id}-{name}.jpg"),
+                size: 1,
+            });
+            for file in &files {
+                std::fs::write(downloads.join(&file.path), b"1").expect("file");
+            }
+            db::finish(&mut queue.db(), id, &files, None).expect("finish");
+        }
+        let ids = || -> Vec<String> {
+            let items = db::list(&queue.db()).expect("list");
+            items.into_iter().map(|item| item.id).collect()
+        };
+        for name in ["part-a.jpg", "gone-a.jpg", "gone-b.jpg"] {
+            std::fs::remove_file(downloads.join(name)).expect("remove");
+        }
+
+        let away = root.path().join("unplugged");
+        std::fs::rename(downloads, &away).expect("away");
+        assert!(queue.remove_missing().await.is_err());
+        assert_eq!(ids().len(), 4, "the folder is missing, not the files");
+        std::fs::rename(&away, downloads).expect("back");
+
+        queue.remove_missing().await.expect("check");
+        assert_eq!(ids(), ["whole", "part", "waiting"]);
+        assert!(downloads.join("part-b.jpg").exists());
+    }
+
+    #[tokio::test]
+    async fn the_running_queue_looks_for_missing_files_at_once() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        std::fs::create_dir_all(&queue.config.downloads_dir).expect("downloads");
+        add(&queue, "gone", "https://example.com/1");
+        let files = [File {
+            path: "gone.mp4".into(),
+            size: 1,
+        }];
+        db::finish(&mut queue.db(), "gone", &files, None).expect("finish");
+        let shutdown = CancellationToken::new();
+        let runner = tokio::spawn(queue.clone().run(shutdown.clone()));
+        let left = async {
+            while db::get(&queue.db(), "gone").expect("get").is_some() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), left)
+            .await
+            .expect("removed");
+        shutdown.cancel();
+        runner.await.expect("runner");
     }
 
     #[test]

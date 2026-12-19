@@ -77,10 +77,10 @@ async fn downloads_the_chosen_file_seeds_it_and_removes_it() {
     let clip = draft.files.iter().find(|f| f.path == "clip.mp4");
     let chosen = [clip.expect("clip").index];
     assert_eq!(
-        queue.add_torrent(&draft.hash, &chosen, false).await,
+        queue.add_torrent(&draft.hash, &chosen, false, false).await,
         Err(Refusal::NeedsConsent)
     );
-    let added = queue.add_torrent(&draft.hash, &chosen, true).await;
+    let added = queue.add_torrent(&draft.hash, &chosen, true, false).await;
     let id = added.expect("added").id;
     let done = item(&queue, &id, "done", |item| item.status == "done").await;
     assert_eq!(
@@ -139,11 +139,7 @@ async fn downloads_the_chosen_file_seeds_it_and_removes_it() {
     store::set_stopped(&queue.db(), &id, None).expect("again");
     queue.wake();
     item(&queue, &id, "seeding again", active).await;
-    let (metainfo, folder) = store::metainfo(&queue.db(), &id)
-        .expect("read")
-        .expect("row");
-    db::delete(&queue.db(), &id).expect("delete");
-    queue.remove_torrent(&metainfo, &folder).await;
+    assert!(queue.remove(&id).await.expect("remove"));
     assert!(!saved.exists());
     let left = queue
         .torrents
@@ -211,7 +207,7 @@ async fn a_torrent_waits_while_the_vpn_is_off_and_runs_through_it_when_on() {
     let draft = queue.read_torrent(bytes).expect("draft");
     let notes = draft.files.iter().find(|f| f.path == "notes.txt");
     let chosen = [1 - notes.expect("notes").index];
-    let added = queue.add_torrent(&draft.hash, &chosen, false).await;
+    let added = queue.add_torrent(&draft.hash, &chosen, false, false).await;
     let id = added.expect("no consent needed").id;
     let link = format!("magnet:?xt=urn:btih:{}", "a".repeat(40));
     assert_eq!(queue.read_magnet(&link, true).await, Err(Refusal::VpnOff));
@@ -262,7 +258,7 @@ async fn a_torrent_waits_while_the_vpn_is_off_and_runs_through_it_when_on() {
 async fn lonely(queue: &Queue, root: &Path, name: &str) -> String {
     let bytes = torrent(&root.join("made"), name, &[("", name.as_bytes())]).await;
     let hash = queue.read_torrent(bytes).expect("draft").hash;
-    let added = queue.add_torrent(&hash, &[0], true).await;
+    let added = queue.add_torrent(&hash, &[0], true, false).await;
     added.expect("added").id
 }
 
@@ -287,6 +283,26 @@ async fn without_consent_nothing_connects_after_the_vpn_is_no_longer_set_up() {
     );
     let seeding = db::get(&queue.db(), &seeding).expect("get").expect("row");
     assert_eq!(stopped(&seeding), Some("vpn"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_torrent_leaves_the_list_when_its_files_are_gone() {
+    let root = tempfile::tempdir().expect("dir");
+    let queue = setup(root.path(), |_| {});
+    let id = lonely(&queue, root.path(), "a").await;
+    let files = [File {
+        path: "a".into(),
+        size: 1,
+    }];
+    db::finish(&mut queue.db(), &id, &files, None).expect("finish");
+    let file = root.path().join("downloads/a");
+    std::fs::write(&file, b"a").expect("file");
+    queue.remove_missing().await.expect("check");
+    assert!(db::get(&queue.db(), &id).expect("get").is_some());
+    std::fs::remove_file(&file).expect("cleanup");
+    queue.remove_missing().await.expect("check");
+    assert!(db::get(&queue.db(), &id).expect("get").is_none());
+    assert!(!queue.tick(Duration::ZERO, false).await.expect("tick"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -357,7 +373,10 @@ async fn removing_a_torrent_whose_file_was_moved_leaves_the_one_with_the_same_na
     let add = async |content: &[u8]| {
         let bytes = torrent(&root.path().join("made"), "movie.mkv", &[("", content)]).await;
         let hash = queue.read_torrent(bytes).expect("draft").hash;
-        queue.add_torrent(&hash, &[0], true).await.expect("added")
+        queue
+            .add_torrent(&hash, &[0], true, false)
+            .await
+            .expect("added")
     };
     let first = add(b"first").await;
     let downloads = root.path().join("downloads");
@@ -382,12 +401,15 @@ async fn refuses_twice_the_same_torrent_no_file_and_an_unknown_one() {
     let bytes = torrent(&root.path().join("made"), "a", &[("", b"a")]).await;
     let hash = queue.read_torrent(bytes.clone()).expect("draft").hash;
     assert_eq!(
-        queue.add_torrent(&hash, &[5], true).await,
+        queue.add_torrent(&hash, &[5], true, false).await,
         Err(Refusal::NoFiles)
     );
-    queue.add_torrent(&hash, &[0], true).await.expect("added");
+    queue
+        .add_torrent(&hash, &[0], true, false)
+        .await
+        .expect("added");
     assert_eq!(
-        queue.add_torrent(&hash, &[0], true).await,
+        queue.add_torrent(&hash, &[0], true, false).await,
         Err(Refusal::Forgotten)
     );
     assert_eq!(queue.read_torrent(bytes), Err(Refusal::AlreadyAdded));
@@ -399,7 +421,7 @@ async fn refuses_twice_the_same_torrent_no_file_and_an_unknown_one() {
     assert!(queue.torrents.open.lock().await.is_none(), "asked no one");
     // A page that read it before another one added it.
     assert_eq!(
-        queue.add_torrent(&hash, &[0], true).await,
+        queue.add_torrent(&hash, &[0], true, false).await,
         Err(Refusal::AlreadyAdded)
     );
     assert_eq!(

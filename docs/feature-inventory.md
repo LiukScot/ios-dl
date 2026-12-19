@@ -98,6 +98,7 @@ How they work: [torrents.md](torrents.md).
 | --- | --- | --- | --- |
 | Download from the browser | — | Download a finished file to the phone or laptop from the page. | done |
 | Download folder | — | Finished files go to the server folder set in the container. | done |
+| Files deleted by someone else | — | When nothing is left of a finished download's files, for example after a cleanup job, it leaves the list within an hour, and a torrent stops seeding. It stays while one file is left, or while the download folder cannot be read. | done |
 | Save to Photos | — | Videos, images and GIFs go to Photos; GIFs stay animated. | phase 2 |
 | File name template | YTDLnis, Palladium, cobalt, Parabolic, OVD | Set a template and see a preview of the name. | planned |
 | Folders by site or playlist | YTDLnis | Files are sorted into folders automatically. | planned |
@@ -127,10 +128,10 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| History | Seal, YTDLnis, Palladium, 4K+ | See past downloads and open them. | planned |
-| Incognito | Seal, YTDLnis | Download without adding to the history. | planned |
-| Logs | YTDLnis | Read and export the log of a download. Cookies and URLs are redacted. | planned |
-| Player and gallery | YTDLnis, Palladium, 4K+ | Play or view saved media in the app. | planned |
+| History | Seal, YTDLnis, Palladium, 4K+ | The History page lists every finished download, newest first, also after its files are gone. It searches titles, sites and links, shows 50 entries at a time, opens the link, deletes one entry or all, and opens the files the server still has. "Download again" opens the add panel with the link filled in. Entries stay until the user deletes them; downloads finished before this feature are not listed. | done |
+| Incognito | Seal, YTDLnis | "Keep out of the history" in the add panel. It counts only for that add and is off the next time. | done |
+| Logs | YTDLnis | "Details" on a failed download shows what the downloader wrote in the last attempt, with a copy button. Links and cookie values are hidden ([how](ytdlp-runtime.md#architecture)). | done |
+| Player and gallery | YTDLnis, Palladium, 4K+ | A tap on the picture of a finished download opens its videos, photos and sound over the page. A swipe, the arrows or the arrow keys move between its files; a double tap on a side of a video skips 10 seconds. A file the browser cannot open, such as some MKV on an iPhone, says so and offers to save it. | done |
 
 ## Interface
 
@@ -139,10 +140,10 @@ How they work: [torrents.md](torrents.md).
 | GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up from the bottom edge and back, on a wide screen over the + button, and stays above the on-screen keyboard. All motion stops with Reduce Motion. | done |
 | Confirmation panel | — | Deleting a download or every cookie, and using a torrent without a VPN, ask in GoonCave's centred panel. The yes button says what it does; Cancel, Escape and a tap outside say no. It replaces the browser's own dialog, which some browsers answer without showing. | done |
 | New page after an update | — | After an update of one-dl the next load shows the new page: the browser asks the server each time whether it changed. A page left open reloads by itself when the user comes back to it, unless the add panel is open or a field is in use. | done |
-| Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). The server side is built. | partial |
+| Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). | done |
 | Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | phase 2 |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | phase 2 |
 | Live Activity | YTDLnis (live notifications) | Progress shows on the Lock Screen and in the Dynamic Island. | phase 2 |
 | iOS widgets | — | A Home Screen widget shows the queue or pastes a link. | phase 2 |
 | Translations | YTDLnis, Palladium, Parabolic | The interface is in English and Italian at least. | done |
-| Errors that say what to do | — | A failed download says what failed, why, and offers the fix (sign in, retry, update). Done for sign-in. | partial |
+| Errors that say what to do | — | A failed download says what failed, why, and offers the fix. Done for sign-in, format, private or removed content, a blocked country, too many requests, no network and a full disk. Any other failure shows the program's own error line. | done |

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use librqbit::torrent_from_bytes;
 use serde::Serialize;
+use url::form_urlencoded;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Entry {
@@ -15,9 +16,16 @@ pub struct Entry {
     pub size: u64,
 }
 
+/// The most trackers kept in a magnet link. Some torrents name hundreds, and
+/// the link is in every list of downloads the page reads.
+const TRACKERS: usize = 20;
+
 #[derive(Debug, PartialEq)]
 pub struct Metainfo {
     pub hash: String,
+    /// The magnet link that finds the torrent again. It names the trackers,
+    /// except those of a private torrent, whose address identifies its user.
+    pub magnet: String,
     pub name: String,
     /// Without the padding files some torrents hold, which are never saved.
     pub files: Vec<Entry>,
@@ -31,6 +39,15 @@ impl Metainfo {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let torrent = torrent_from_bytes(bytes).ok()?;
         let hash = torrent.info_hash.as_string();
+        let mut magnet = format!("magnet:?xt=urn:btih:{hash}");
+        if !torrent.info.data.private {
+            let trackers = torrent.iter_announce();
+            let trackers = trackers.filter_map(|link| std::str::from_utf8(link.as_ref()).ok());
+            for link in trackers.filter(|link| !link.is_empty()).take(TRACKERS) {
+                magnet.push_str("&tr=");
+                magnet.extend(form_urlencoded::byte_serialize(link.as_bytes()));
+            }
+        }
         let info = torrent.info.data.validate().ok()?;
         let mut files = Vec::new();
         for (index, file) in info.iter_file_details().enumerate() {
@@ -54,6 +71,7 @@ impl Metainfo {
             .unwrap_or_else(|| "Torrent".into());
         (!files.is_empty()).then_some(Metainfo {
             hash,
+            magnet,
             name,
             files,
             single: info.info().files.is_none(),
@@ -194,6 +212,23 @@ pub mod tests {
             .collect();
         assert_eq!(files, [("a.mp4", 5), ("sub/b.srt", 1)]);
         assert_eq!(found.hash.len(), 40);
+    }
+
+    #[test]
+    fn the_magnet_link_names_the_trackers_of_a_public_torrent() {
+        let magnet = |private: &str| {
+            let bytes = format!(
+                "d8:announce21:udp://a.example:1/ann13:announce-listll21:udp://a.example:1/annel20:http://b.example/?k=ee4:infod6:lengthi1e4:name1:n12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaa{private}ee"
+            );
+            Metainfo::parse(bytes.as_bytes()).expect("torrent").magnet
+        };
+        let link = magnet("");
+        let read = librqbit::Magnet::parse(&link).expect("magnet");
+        assert_eq!(
+            read.trackers,
+            ["udp://a.example:1/ann", "http://b.example/?k="]
+        );
+        assert!(!magnet("7:privatei1e").contains("&tr="));
     }
 
     #[test]

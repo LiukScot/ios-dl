@@ -1,8 +1,9 @@
-import { Download, Plus, Settings } from 'lucide-react';
+import { Download, History, Plus, Settings } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 
 import { AddSheet } from './features/downloads/AddSheet';
 import { DownloadsPage, useDownloads } from './features/downloads/DownloadsPage';
+import { HistoryPage } from './features/history/HistoryPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { t } from './lib/i18n';
 import { navigate, useLocation } from './lib/navigation';
@@ -22,12 +23,12 @@ function NavLink({ path, current, label, text, children }: { path: string; curre
 
 export function App() {
   const location = useLocation();
-  const [adding, setAdding] = useState(false);
+  // The link the add panel opens with, or null while it is closed.
+  const [adding, setAdding] = useState<string | null>(null);
   const { data } = useDownloads();
   const running = data?.filter((item) => item.status === 'running').length ?? 0;
-  const settings = location.pathname === '/settings';
   // The page the app opens on shows at once; a page the navbar opens rises into place.
-  const page = settings ? 'settings' : 'downloads';
+  const page = location.pathname === '/settings' ? 'settings' : location.pathname === '/history' ? 'history' : 'downloads';
   const [firstPage] = useState(page);
   const [moved, setMoved] = useState(false);
   if (!moved && page !== firstPage) setMoved(true);
@@ -46,15 +47,17 @@ export function App() {
     const watch = new ResizeObserver(place);
     watch.observe(bar);
     return () => watch.disconnect();
-  }, [settings]);
+  }, [page]);
   return (
     <>
-      <main key={page} className={`dl-main${settings ? ' is-form' : ''}${moved ? ' dl-page-in' : ''}`}>
-        {settings ? <SettingsPage site={location.searchParams.get('site')} /> : <DownloadsPage />}
+      <main key={page} className={`dl-main${page === 'settings' ? ' is-form' : ''}${moved ? ' dl-page-in' : ''}`}>
+        {page === 'settings' && <SettingsPage site={location.searchParams.get('site')} />}
+        {page === 'history' && <HistoryPage onAgain={setAdding} />}
+        {page === 'downloads' && <DownloadsPage />}
       </main>
       <nav ref={nav} className="dl-nav" aria-label={t('nav.label')}>
         <span className="dl-nav-pill" aria-hidden />
-        <NavLink path="/" current={!settings} text={t('nav.downloads')} label={running > 0 ? t('nav.downloadsActive', { count: running }) : t('nav.downloads')}>
+        <NavLink path="/" current={page === 'downloads'} text={t('nav.downloads')} label={running > 0 ? t('nav.downloadsActive', { count: running }) : t('nav.downloads')}>
           <Download aria-hidden />
           {running > 0 && (
             <span className="dl-nav-count" aria-hidden>
@@ -62,14 +65,17 @@ export function App() {
             </span>
           )}
         </NavLink>
-        <NavLink path="/settings" current={settings} text={t('nav.settings')} label={t('nav.settings')}>
+        <NavLink path="/history" current={page === 'history'} text={t('history.title')} label={t('history.title')}>
+          <History aria-hidden />
+        </NavLink>
+        <NavLink path="/settings" current={page === 'settings'} text={t('nav.settings')} label={t('nav.settings')}>
           <Settings aria-hidden />
         </NavLink>
       </nav>
-      <button type="button" className="search-lens" aria-label={t('downloads.add')} title={t('downloads.add')} onClick={() => setAdding(true)}>
+      <button type="button" className="search-lens" aria-label={t('downloads.add')} title={t('downloads.add')} onClick={() => setAdding('')}>
         <Plus aria-hidden />
       </button>
-      {adding && <AddSheet onClose={() => setAdding(false)} />}
+      {adding !== null && <AddSheet link={adding} onClose={() => setAdding(null)} />}
     </>
   );
 }

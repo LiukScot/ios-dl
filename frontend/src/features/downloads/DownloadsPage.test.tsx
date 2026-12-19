@@ -60,11 +60,59 @@ describe('DownloadsPage', () => {
     expect(buttons).toEqual([
       ['Remove', 'Resume'],
       ['Remove'],
-      ['Delete from the server', 'Save to this device'],
-      ['Delete from the server']
+      ['Open “Song”', 'Delete from the server', 'Save to this device'],
+      ['Open “Album”', 'Delete from the server']
     ]);
     const links = [...rows[3].querySelectorAll('.dl-file-links a')].map((link) => link.getAttribute('href'));
     expect(links).toEqual(['/api/downloads/album/files/0', '/api/downloads/album/files/1']);
+  });
+
+  it('opens a finished download from its picture', async () => {
+    serve({ 'GET /api/downloads': { body: [download({ id: 'v', status: 'done', title: 'Lake', files: [{ path: 'v.mp4', size: 1 }] })] } });
+    await render(<DownloadsPage />);
+    await settle();
+    act(() => document.querySelector<HTMLElement>('[aria-label="Open “Lake”"]')!.click());
+    expect(document.querySelector('dialog.viewer video')!.getAttribute('src')).toBe('/api/downloads/v/files/0?inline=true');
+    act(() => document.querySelector<HTMLElement>('[aria-label="Close"]')!.click());
+    expect(document.querySelector('dialog.viewer')).toBeNull();
+  });
+
+  it('shows what the downloader wrote and copies it', async () => {
+    const log = 'WARNING: [link] refused\nERROR: gone';
+    serve({
+      'GET /api/downloads': { body: [download({ id: 'f', status: 'failed', error_kind: 'unavailable', error: 'gone', has_log: true, finished_at: 1 })] },
+      'GET /api/downloads/f/log': { body: { log } }
+    });
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    await render(<DownloadsPage />);
+    await settle();
+    expect(document.querySelector('.dl-detail.is-error')!.textContent).toContain('private, removed');
+    expect(button('Add the cookie').type).toBe('button');
+    act(() => button('Details').click());
+    await settle();
+    expect(document.querySelector('pre')!.textContent).toBe(log);
+    act(() => button('Copy').click());
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(log);
+    expect(document.querySelector('[role="status"]')!.textContent).toBe('Copied.');
+  });
+
+  it('selects the text when the page has no clipboard', async () => {
+    serve({
+      'GET /api/downloads': { body: [download({ id: 'f', status: 'failed', has_log: true, finished_at: 1 })] },
+      'GET /api/downloads/f/log': { body: { log: 'ERROR: gone' } }
+    });
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: undefined } }));
+    document.execCommand = () => false;
+    await render(<DownloadsPage />);
+    await settle();
+    act(() => button('Details').click());
+    await settle();
+    act(() => button('Copy').click());
+    await settle();
+    expect(window.getSelection()!.toString()).toBe('ERROR: gone');
+    expect(document.querySelector('[role="status"]')!.textContent).toContain('copy it from there');
   });
 
   it('shows the VPN state in its tile', async () => {

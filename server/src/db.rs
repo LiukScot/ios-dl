@@ -6,13 +6,15 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 
 use crate::choices::Choices;
+use crate::history;
 use crate::torrents::store::{self, Torrent};
 
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     include_str!("../migrations/0001_downloads.sql"),
     include_str!("../migrations/0002_torrents.sql"),
     include_str!("../migrations/0003_choices.sql"),
     include_str!("../migrations/0004_settings.sql"),
+    include_str!("../migrations/0005_history.sql"),
 ];
 
 pub fn now() -> i64 {
@@ -59,6 +61,8 @@ pub struct Download {
     pub eta: Option<i64>,
     pub error_kind: Option<String>,
     pub error: Option<String>,
+    /// Whether `log` has what the program wrote before it failed.
+    pub has_log: bool,
     pub created_at: i64,
     pub finished_at: Option<i64>,
     pub files: Vec<File>,
@@ -73,7 +77,7 @@ pub struct File {
     pub size: i64,
 }
 
-const COLUMNS: &str = "id, url, site, engine, status, title, kind, received, total, files_done, speed, eta, error_kind, error, created_at, finished_at, choices";
+const COLUMNS: &str = "id, url, site, engine, status, title, kind, received, total, files_done, speed, eta, error_kind, error, created_at, finished_at, choices, log IS NOT NULL";
 
 fn download(row: &Row) -> rusqlite::Result<Download> {
     Ok(Download {
@@ -91,6 +95,7 @@ fn download(row: &Row) -> rusqlite::Result<Download> {
         eta: row.get(11)?,
         error_kind: row.get(12)?,
         error: row.get(13)?,
+        has_log: row.get(17)?,
         created_at: row.get(14)?,
         finished_at: row.get(15)?,
         files: Vec::new(),
@@ -227,7 +232,8 @@ pub fn set_status(conn: &Connection, id: &str, status: &str) -> rusqlite::Result
     let changed = conn.execute(
         "UPDATE downloads SET status = ?2, speed = 0, eta = NULL, finished_at = ?3,
            error_kind = CASE WHEN ?2 = 'failed' THEN error_kind ELSE NULL END,
-           error = CASE WHEN ?2 = 'failed' THEN error ELSE NULL END
+           error = CASE WHEN ?2 = 'failed' THEN error ELSE NULL END,
+           log = CASE WHEN ?2 = 'failed' THEN log ELSE NULL END
          WHERE id = ?1",
         params![id, status, finished],
     )?;
@@ -240,6 +246,21 @@ pub fn set_engine(conn: &Connection, id: &str, engine: &str) -> rusqlite::Result
         params![id, engine],
     )?;
     Ok(())
+}
+
+/// Keeps a download out of the history.
+pub fn set_incognito(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE downloads SET incognito = 1 WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// What the program wrote before the download failed, if it wrote something.
+pub fn log(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT log FROM downloads WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map(Option::flatten)
 }
 
 /// The name to show until the program says the real one.
@@ -297,15 +318,23 @@ pub fn set_files_done(conn: &Connection, id: &str, count: i64) -> rusqlite::Resu
     Ok(())
 }
 
-pub fn fail(conn: &Connection, id: &str, kind: &str, message: &str) -> rusqlite::Result<()> {
+/// Marks a download failed. `log` is already without links and cookies.
+pub fn fail(
+    conn: &Connection,
+    id: &str,
+    kind: &str,
+    message: &str,
+    log: Option<&str>,
+) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE downloads SET status = 'failed', error_kind = ?2, error = ?3, speed = 0, eta = NULL, finished_at = ?4 WHERE id = ?1",
-        params![id, kind, message, now()],
+        "UPDATE downloads SET status = 'failed', error_kind = ?2, error = ?3, speed = 0, eta = NULL, finished_at = ?4, log = ?5 WHERE id = ?1",
+        params![id, kind, message, now(), log],
     )?;
     Ok(())
 }
 
-/// Marks a download done with the files it left, in one transaction.
+/// Marks a download done with the files it left and writes it in the history,
+/// in one transaction.
 pub fn finish(
     conn: &mut Connection,
     id: &str,
@@ -322,9 +351,10 @@ pub fn finish(
     let total: i64 = files.iter().map(|f| f.size).sum();
     tx.execute(
         "UPDATE downloads SET status = 'done', title = COALESCE(title, ?2), received = ?3, total = ?3,
-           files_done = ?4, speed = 0, eta = NULL, error_kind = NULL, error = NULL, finished_at = ?5 WHERE id = ?1",
+           files_done = ?4, speed = 0, eta = NULL, error_kind = NULL, error = NULL, log = NULL, finished_at = ?5 WHERE id = ?1",
         params![id, title, total, files.len() as i64, now()],
     )?;
+    history::record(&tx, id)?;
     tx.commit()
 }
 
@@ -484,7 +514,7 @@ pub(crate) mod tests {
         set_progress(&conn, "c", 2, None, 7, Some(9)).expect("late progress");
         let paused = get(&conn, "c").expect("get").expect("row");
         assert_eq!((paused.received, paused.speed, paused.eta), (2, 0, None));
-        fail(&conn, "d", "other", "No").expect("fail");
+        fail(&conn, "d", "other", "No", None).expect("fail");
         set_status(&conn, "e", "done").expect("done");
         assert_eq!(summary(&conn).expect("summary"), counts(2, 1, 1, 120));
     }
@@ -493,7 +523,7 @@ pub(crate) mod tests {
     fn a_retry_clears_the_error() {
         let conn = memory();
         insert(&conn, "a", "https://a", "a", "yt-dlp").expect("insert");
-        fail(&conn, "a", "login", "Sign in").expect("fail");
+        fail(&conn, "a", "login", "Sign in", Some("ERROR: x")).expect("fail");
         let failed = get(&conn, "a").expect("get").expect("row");
         assert_eq!(
             (failed.error_kind.as_deref(), failed.finished_at.is_some()),

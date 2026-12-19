@@ -16,6 +16,7 @@ export const download = (patch: Partial<Download> = {}): Download => ({
   eta: null,
   error_kind: null,
   error: null,
+  has_log: false,
   created_at: 0,
   finished_at: null,
   files: [],

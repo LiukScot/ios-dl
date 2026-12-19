@@ -23,7 +23,7 @@ others get one each:
    versions.
 4. **Homepage widget.** `GET /api/summary` read by a Homepage `customapi`
    widget ([widget](homepage-widget.md)), and the install on the owner's
-   server.
+   server. Built and installed.
 
 5. **Choose what to download.** Built: quality, container, audio only, audio
    format, last choices ([how it works](ytdlp-runtime.md#choices-for-a-link)).
@@ -37,8 +37,8 @@ others get one each:
    ([how it works](ytdlp-runtime.md#what-goes-in-the-file)). Left: subtitle
    languages, split by chapter, SponsorBlock, DeArrow titles, synced lyrics, metadata editor, file name
    template, folders by site or playlist.
-8. **History and library.** History, incognito, player and gallery, logs, errors
-   that say what to do.
+8. **History and library.** Built: history, incognito, player and gallery, logs,
+   errors that say what to do ([what each does](feature-inventory.md#history-and-library)).
 9. **Advanced.** Proxy, YouTube PO token, stable and nightly channels, pin and
    roll back, Nextcloud upload, custom yt-dlp arguments, terminal.
 
