@@ -134,7 +134,7 @@ impl Queue {
                     more: false,
                 }),
                 Failure::Login => Err(LOGIN.into()),
-                Failure::Format | Failure::Other => Err(engine::error_message(&stderr)),
+                _ => Err(engine::error_message(&stderr)),
             };
         }
         list.map_err(|error| {

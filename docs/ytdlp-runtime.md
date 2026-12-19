@@ -44,10 +44,16 @@ Git history.
    first process, reaps them. A resumed download waits until its paused run
    has ended. The server reads all of a program's error output and keeps the
    last 64 KB.
-7. **Failures.** The last error line is shown to the user. An error that
-   asks for a login becomes "add the cookie"; one about the format becomes
-   "choose other options"; "Unsupported URL" from yt-dlp retries the link with
-   gallery-dl.
+7. **Failures.** The server sorts an error by its text: a login, the format,
+   private or removed content, a blocked country, too many requests, no
+   network, a full disk. The page has a sentence for each that says what to do.
+   Any other error shows its last line. "Unsupported URL" from yt-dlp retries
+   the link with gallery-dl.
+8. **Log of a failure.** The error output of the last failed attempt, at most
+   its last 64 KB, stays in the database until the download is retried or
+   removed. Before it is saved, every link becomes `[link]` and every cookie
+   value of 6 characters or more that the program received becomes `[cookie]`.
+   The short error line under the download comes from this cleaned text.
 
 ## Routing
 

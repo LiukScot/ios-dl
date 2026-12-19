@@ -35,3 +35,16 @@ frontend. The file header names the GoonCave commit it was copied from.
 - A fix to a base component in GoonCave is not applied to one-dl by itself.
   When the copied files change in GoonCave, port the change by hand; the header
   commit shows what one-dl has.
+
+## Exception: the video player
+
+The viewer is GoonCave's, but videos and sound use the browser's own controls
+(decided by the owner on 2026-12-19). On an iPhone the browser the owner uses
+showed its controls over ours, although the page never asks for them.
+
+- **Rejected: GoonCave's player everywhere.** Hiding the browser's controls
+  depends on what each browser does.
+- **Rejected: the browser's player on iPhones only.** Two players to maintain
+  and a device to detect.
+- **Cost.** The player looks different in each browser, and a double tap on a
+  side of a video no longer skips 10 seconds.

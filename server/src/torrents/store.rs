@@ -203,13 +203,16 @@ pub struct New<'a> {
     pub folder: &'a str,
     pub selected: &'a [usize],
     pub without_vpn: bool,
+    pub incognito: bool,
 }
 
 pub fn insert(conn: &mut Connection, new: &New) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
-    let url = format!("magnet:?xt=urn:btih:{}", new.info.hash);
-    db::insert(&tx, new.id, &url, "", ENGINE)?;
+    db::insert(&tx, new.id, &new.info.magnet, "", ENGINE)?;
     db::set_info(&tx, new.id, Some(&new.info.name), ENGINE)?;
+    if new.incognito {
+        db::set_incognito(&tx, new.id)?;
+    }
     let size: u64 = new
         .info
         .files
@@ -383,6 +386,7 @@ mod tests {
             folder: "",
             selected: &[0],
             without_vpn: false,
+            incognito: false,
         };
         insert(conn, &new).expect("insert");
     }

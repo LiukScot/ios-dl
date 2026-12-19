@@ -59,6 +59,13 @@ fn on_domain(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{domain}"))
 }
 
+/// Whether the site answers only a connection that looks like a browser's,
+/// whatever cookie comes with it (docs/sites/reddit.md).
+pub fn wants_browser(url: &Url) -> bool {
+    let host = site(url);
+    on_domain(&host, "reddit.com") || on_domain(&host, "redd.it")
+}
+
 /// The engine that starts a link. yt-dlp saves no images, so Reddit's image
 /// hosts and gallery posts go to gallery-dl (docs/sites/reddit.md); any other
 /// link starts with yt-dlp and falls back to gallery-dl when it finds no video.

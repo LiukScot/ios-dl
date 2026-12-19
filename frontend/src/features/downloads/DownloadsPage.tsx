@@ -5,12 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download as SaveIcon,
-  FileAudio,
-  FileVideo,
-  Image,
   KeyRound,
-  Link2,
-  Magnet,
   Pause,
   Play,
   RotateCcw,
@@ -18,13 +13,15 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { api, fileUrl, thumbnailUrl, type Download, type SeedingChange } from '../../lib/api';
+import { api, fileUrl, type Download, type SeedingChange } from '../../lib/api';
 import { useConfirm } from '../../lib/confirm';
 import { speed } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { navigate } from '../../lib/navigation';
 import { detail, group, percent, removalQuestion, search, title, vpnQuestion, vpnRule } from './model';
+import { FailureLog } from './FailureLog';
 import { SeedingDetails } from './SeedingDetails';
+import { Thumb } from './Thumb';
 import { useAsksFirst, useTorrents } from './useTorrents';
 
 export const DOWNLOADS_KEY = ['downloads'];
@@ -41,14 +38,6 @@ export function useDownloads() {
         ? 1000
         : 10_000
   });
-}
-
-function KindIcon({ item }: { item: Download }) {
-  if (item.torrent) return <Magnet aria-hidden />;
-  if (item.status === 'queued' || item.kind === null) return <Link2 aria-hidden />;
-  if (item.kind === 'image') return <Image aria-hidden />;
-  if (item.kind === 'audio') return <FileAudio aria-hidden />;
-  return <FileVideo aria-hidden />;
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
@@ -88,16 +77,6 @@ function useActions() {
 
 type Actions = ReturnType<typeof useActions>;
 
-function Thumb({ item }: { item: Download }) {
-  const [missing, setMissing] = useState(false);
-  return (
-    <span className="dl-thumb">
-      <KindIcon item={item} />
-      {item.status === 'done' && !missing && <img src={thumbnailUrl(item.id)} alt="" loading="lazy" onError={() => setMissing(true)} />}
-    </span>
-  );
-}
-
 /** `whole` shows the title and the line under it without cutting them. */
 function Row({ item, whole, children }: { item: Download; whole?: boolean; children?: ReactNode }) {
   return (
@@ -114,11 +93,12 @@ function Row({ item, whole, children }: { item: Download; whole?: boolean; child
 
 function Failed({ item, actions }: { item: Download; actions: Actions }) {
   const asks = useAsksFirst();
+  const [open, setOpen] = useState(false);
   return (
     <li className="list-group-item">
       <Row item={item} />
       <div className="dl-actions" style={{ marginLeft: '3.5rem' }}>
-        {item.error_kind === 'login' && (
+        {(item.error_kind === 'login' || item.error_kind === 'unavailable') && (
           <button type="button" className="btn btn-primary" onClick={() => navigate(`/settings?site=${encodeURIComponent(item.site)}`)}>
             <KeyRound size={18} aria-hidden />
             {t('action.addCookie')}
@@ -138,7 +118,14 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
           <Trash2 size={18} aria-hidden />
           {t('action.remove')}
         </button>
+        {item.has_log && (
+          <button type="button" className="btn btn-outline-light" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
+            {t('action.details')}
+          </button>
+        )}
       </div>
+      {item.has_log && open && <FailureLog item={item} />}
     </li>
   );
 }

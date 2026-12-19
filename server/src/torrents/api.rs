@@ -142,6 +142,9 @@ struct NewTorrent {
     files: Vec<usize>,
     #[serde(default)]
     without_vpn: bool,
+    /// Leaves no entry in the history.
+    #[serde(default)]
+    incognito: bool,
 }
 
 async fn add(
@@ -149,7 +152,7 @@ async fn add(
     Json(body): Json<NewTorrent>,
 ) -> Result<(StatusCode, Json<Download>)> {
     let item = queue
-        .add_torrent(&body.hash, &body.files, body.without_vpn)
+        .add_torrent(&body.hash, &body.files, body.without_vpn, body.incognito)
         .await?;
     Ok((StatusCode::CREATED, Json(item)))
 }

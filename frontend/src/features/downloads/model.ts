@@ -35,7 +35,7 @@ export function search(items: Download[], query: string): Download[] {
   });
 }
 
-export function title(item: Download): string {
+export function title(item: Pick<Download, 'title' | 'url'>): string {
   return item.title ?? item.url.replace(/^https?:\/\/(www\.)?/, '');
 }
 
@@ -126,11 +126,21 @@ export function typedNumber(text: string): number | null | undefined {
 
 export type FileKind = 'video' | 'audio' | 'image' | 'other';
 
+/** The same files as `media::mime` of the server (`server/src/media.rs`), which
+ *  sends any other as an attachment. */
 export function fileKind(path: string): FileKind {
   if (/\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv)$/i.test(path)) return 'video';
-  if (/\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(path)) return 'audio';
+  if (/\.(mp3|m4a|m4b|flac|ogg|opus|wav|aac)$/i.test(path)) return 'audio';
   if (/\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(path)) return 'image';
   return 'other';
+}
+
+/** The failures with a sentence of their own, which says what to do. */
+const EXPLAINED = ['login', 'format', 'unavailable', 'country', 'too_many', 'network', 'disk'] as const;
+
+function errorText({ error_kind, error }: Download): string {
+  const kind = EXPLAINED.find((explained) => explained === error_kind);
+  return kind ? t(`error.${kind}`) : (error ?? '');
 }
 
 /** The line under a download's title. A ready download shows the time it
@@ -161,8 +171,7 @@ export function detail(item: Download, now = new Date()): string {
       if (item.finished_at !== null) parts.push(when(item.finished_at, now));
       break;
     case 'failed':
-      if (item.error_kind === 'login' || item.error_kind === 'format') return t(`error.${item.error_kind}`);
-      return item.error ?? '';
+      return errorText(item);
   }
   return parts.join(' · ');
 }

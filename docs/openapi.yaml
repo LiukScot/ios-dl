@@ -36,6 +36,7 @@ paths:
                 choices:
                   description: Without them the link takes those of the last one.
                   $ref: '#/components/schemas/Choices'
+                incognito: { type: boolean, default: false, description: Leave nothing in the history. }
       responses:
         '201':
           description: The queued download.
@@ -67,6 +68,7 @@ paths:
                 choices:
                   description: Without them the links take those of the last one.
                   $ref: '#/components/schemas/Choices'
+                incognito: { type: boolean, default: false, description: Leave nothing in the history. }
       responses:
         '201':
           description: How many links were queued.
@@ -171,12 +173,14 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
   /api/downloads/{id}/files/{index}:
     get:
-      summary: A finished file, as an attachment.
+      summary: A finished file, as an attachment. It answers Range requests.
       parameters:
         - { $ref: '#/components/parameters/Id' }
         - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: inline, in: query, schema: { type: boolean, default: false }, description: "Let the browser show a video, sound or picture. Any other file stays an attachment." }
       responses:
         '200': { description: The file. }
+        '206': { description: The part a Range header asked for. }
         '404': { $ref: '#/components/responses/Error' }
   /api/downloads/{id}/thumbnail:
     get:
@@ -185,6 +189,51 @@ paths:
       responses:
         '200': { description: The picture. }
         '404': { $ref: '#/components/responses/Error' }
+  /api/downloads/{id}/log:
+    get:
+      summary: What the program wrote before the download failed, with links and cookie values hidden.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: The last attempt, at most its last 64 KB.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [log]
+                properties:
+                  log: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/history:
+    get:
+      summary: Finished downloads, newest first, 50 at a time.
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Words of the title, the site or the link. }
+        - { name: before, in: query, schema: { type: integer }, description: Only entries older than the one with this id. }
+      responses:
+        '200':
+          description: A page of the history.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, more]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/HistoryEntry' }
+                  more: { type: boolean, description: Older entries match too. }
+    delete:
+      summary: Delete the whole history. Downloads and files stay.
+      responses:
+        '204': { description: Deleted. }
+  /api/history/{id}:
+    delete:
+      summary: Delete one entry of the history.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Deleted. }
   /api/cookies:
     get:
       summary: The sites that have cookies. Cookie values are never returned.
@@ -289,6 +338,7 @@ paths:
                 limit: { type: string, enum: [settings, none, own] }
                 ratio: { type: number, exclusiveMinimum: 0, maximum: 1000, description: Required with the limit `own`. }
                 without_vpn: { type: boolean, description: Consent to use the server's own address. }
+                incognito: { type: boolean, default: false, description: Leave nothing in the history. }
       responses:
         '200':
           description: The torrent.
@@ -488,9 +538,21 @@ components:
           type: [string, 'null']
           enum: [ratio, time, user, vpn, files, error, null]
           description: Why a finished torrent no longer seeds.
+    HistoryEntry:
+      type: object
+      required: [id, url, site, title, kind, size, finished_at, download_id]
+      properties:
+        id: { type: integer }
+        url: { type: string }
+        site: { type: string }
+        title: { type: [string, 'null'] }
+        kind: { type: [string, 'null'], enum: [video, audio, image, torrent, null] }
+        size: { type: integer, description: Bytes of all its files. }
+        finished_at: { type: integer, description: Unix time in seconds. }
+        download_id: { type: [string, 'null'], description: The download, while it is still in the list. }
     Download:
       type: object
-      required: [id, url, site, engine, status, received, files_done, speed, created_at, files, torrent]
+      required: [id, url, site, engine, status, received, files_done, speed, has_log, created_at, files, torrent]
       properties:
         id: { type: string, format: uuid }
         url: { type: string }
@@ -504,8 +566,9 @@ components:
         files_done: { type: integer, description: Files gallery-dl has saved so far. }
         speed: { type: integer, description: Bytes per second. }
         eta: { type: [integer, 'null'], description: Seconds left, when known. }
-        error_kind: { type: [string, 'null'], enum: [login, unsupported, format, vpn, other, null], description: "`format`: the file cannot be converted to the chosen format. `vpn`: a torrent without the consent to go without one." }
+        error_kind: { type: [string, 'null'], enum: [login, unsupported, format, vpn, unavailable, country, too_many, network, disk, other, null], description: "`format`: the file cannot be converted to the chosen format. `vpn`: a torrent without the consent to go without one." }
         error: { type: [string, 'null'] }
+        has_log: { type: boolean, description: "Whether /api/downloads/{id}/log has the output of the failed attempt." }
         created_at: { type: integer, description: Unix time in seconds. }
         finished_at: { type: [integer, 'null'] }
         torrent:

@@ -2,8 +2,7 @@
 
 one-dl shows its state on the Homepage dashboard (gethomepage.dev) through
 Homepage's generic `customapi` widget, so no change to Homepage is needed.
-Status: the endpoint is built; the dashboard entry is added with the install on
-the owner's server ([roadmap](roadmap.md), phase 1, step 4).
+Status: built, and in use on the owner's server.
 
 ## Contract
 

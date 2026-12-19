@@ -8,7 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::choices::{Choices, Tags};
-use crate::routing::Engine;
+use crate::routing::{parse_link, wants_browser, Engine};
 
 /// The line yt-dlp prints for each progress step (`--progress-template`).
 const PROGRESS_TAG: &str = "[one-dl-progress]";
@@ -54,6 +54,12 @@ pub fn args(
     };
     if engine == Engine::YtDlp {
         args.extend(choices.args(tags));
+    }
+    if parse_link(link).is_some_and(|url| wants_browser(&url)) {
+        args.extend(match engine {
+            Engine::YtDlp => ["--impersonate".into(), "chrome".into()],
+            Engine::GalleryDl => ["--option".into(), "browser=chrome".into()],
+        });
     }
     if let Some(file) = cookie_file {
         args.push("--cookies".into());
@@ -142,6 +148,17 @@ pub enum Failure {
     /// The file cannot be turned into the chosen format: the fix is another
     /// choice.
     Format,
+    /// Private, removed, or never there.
+    Unavailable,
+    /// The site does not send it to the country of the server.
+    Country,
+    /// The site stopped answering a server that asked too much: the fix is to
+    /// wait.
+    TooMany,
+    /// The site did not answer.
+    Network,
+    /// The disk of the server is full.
+    Disk,
     Other,
 }
 
@@ -151,6 +168,11 @@ impl Failure {
             Failure::Login => "login",
             Failure::Unsupported => "unsupported",
             Failure::Format => "format",
+            Failure::Unavailable => "unavailable",
+            Failure::Country => "country",
+            Failure::TooMany => "too_many",
+            Failure::Network => "network",
+            Failure::Disk => "disk",
             Failure::Other => "other",
         }
     }
@@ -158,7 +180,7 @@ impl Failure {
 
 pub fn classify(stderr: &str) -> Failure {
     let text = stderr.to_ascii_lowercase();
-    const LOGIN: [&str; 7] = [
+    const LOGIN: [&str; 9] = [
         "account authentication is required",
         "login required",
         "sign in to confirm",
@@ -166,6 +188,9 @@ pub fn classify(stderr: &str) -> Failure {
         "authorizationerror",
         "authrequired",
         "401 unauthorized",
+        // What the two say of a Reddit session that expired, or of none.
+        "unable to access the reddit api",
+        "blocked by network security",
     ];
     const UNSUPPORTED: [&str; 4] = [
         "unsupported url",
@@ -173,10 +198,69 @@ pub fn classify(stderr: &str) -> Failure {
         "there's no video",
         "no suitable extractor",
     ];
+    const DISK: &str = "no space left on device";
+    const COUNTRY: [&str; 8] = [
+        "in your country",
+        "in your region",
+        "from your location",
+        "geo restrict",
+        "geo-restrict",
+        "geo-block",
+        "georestrict",
+        "451 unavailable",
+    ];
+    const TOO_MANY: [&str; 4] = [
+        "http error 429",
+        "429 too many requests",
+        "rate-limited",
+        "rate limit",
+    ];
+    const UNAVAILABLE: [&str; 12] = [
+        "private video",
+        "video is private",
+        "video unavailable",
+        "video is not available",
+        "video is unavailable",
+        "no longer available",
+        "has been removed",
+        "http error 404",
+        "http error 410",
+        "404 not found",
+        "410 gone",
+        "notfounderror",
+    ];
+    const NETWORK: [&str; 9] = [
+        "failed to resolve",
+        "name or service not known",
+        "name resolution",
+        "network is unreachable",
+        "no route to host",
+        "connection refused",
+        "connection reset",
+        "timed out",
+        "failed to establish a new connection",
+    ];
+    // A warning names a problem the program got past.
+    let errors = text
+        .lines()
+        .filter(|line| line.contains("error") && !line.contains("warning"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let says = |needles: &[&str]| needles.iter().any(|needle| errors.contains(needle));
     if LOGIN.iter().any(|needle| text.contains(needle)) {
         Failure::Login
     } else if UNSUPPORTED.iter().any(|needle| text.contains(needle)) {
         Failure::Unsupported
+    } else if text.contains(DISK) {
+        Failure::Disk
+    } else if says(&COUNTRY) {
+        Failure::Country
+    } else if says(&TOO_MANY) {
+        Failure::TooMany
+    } else if says(&UNAVAILABLE) {
+        Failure::Unavailable
+    } else if says(&NETWORK) {
+        Failure::Network
     } else if text.contains("postprocessing: ") || text.contains("thumbnail embedding") {
         // With `--ignore-errors` the first prefix is missing.
         Failure::Format
@@ -202,6 +286,49 @@ pub fn error_message(stderr: &str) -> String {
         .unwrap_or("The program stopped without saying why.");
     let line = line.strip_prefix("ERROR:").unwrap_or(line).trim();
     line.chars().take(300).collect()
+}
+
+/// The shortest cookie value hidden wherever it appears. Shorter ones are
+/// settings such as `1`, `true` or `en`, found in every log.
+const SECRET_LENGTH: usize = 6;
+
+/// What a program wrote, without the links and the values of `cookies`, the
+/// stored `cookies.txt` lines.
+pub fn redact(text: &str, cookies: &str) -> String {
+    let mut values: Vec<&str> = cookies
+        .lines()
+        .filter_map(|line| line.split('\t').nth(6))
+        .filter(|value| value.len() >= SECRET_LENGTH)
+        .collect();
+    // A value can hold a shorter one.
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    let mut clean = hide_links(text);
+    for value in values {
+        clean = clean.replace(value, "[cookie]");
+    }
+    clean
+}
+
+fn hide_links(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = [rest.find("://"), rest.find("magnet:")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
+        let scheme = rest[..at]
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric())
+            .len();
+        clean.push_str(&rest[..scheme]);
+        clean.push_str("[link]");
+        let end = rest[at..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
+            .map_or(rest.len(), |length| at + length);
+        rest = &rest[end..];
+    }
+    clean.push_str(rest);
+    clean
 }
 
 /// The site a `cookies.txt` line belongs to: its domain field without the
@@ -358,7 +485,33 @@ mod tests {
     }
 
     #[test]
+    fn reddit_sees_a_browser_and_other_sites_do_not() {
+        let args = |engine, link| {
+            let choices = Choices::default();
+            args(engine, link, &choices, Tags::All, Path::new("/w"), None).join(" ")
+        };
+        for link in [
+            "https://www.reddit.com/r/a/comments/1/b/",
+            "https://v.redd.it/1",
+        ] {
+            let line = args(Engine::YtDlp, link);
+            assert!(line.contains(" --impersonate chrome -- "), "{line}");
+        }
+        assert_eq!(
+            args(Engine::GalleryDl, "https://i.redd.it/1.jpg"),
+            "--directory /w --option browser=chrome -- https://i.redd.it/1.jpg"
+        );
+        assert!(!args(Engine::YtDlp, "https://notreddit.com/1").contains("--impersonate"));
+    }
+
+    #[test]
     fn failures_are_told_apart() {
+        for stderr in [
+            "ERROR: [Reddit] abc: Your IP address is unable to access the Reddit API",
+            "[reddit][error] \"You've been blocked by network security.\"",
+        ] {
+            assert_eq!(classify(stderr), Failure::Login, "{stderr}");
+        }
         assert_eq!(
             classify("ERROR: [Reddit] abc: Account authentication is required."),
             Failure::Login
@@ -392,6 +545,46 @@ mod tests {
             classify("ERROR: unable to download: HTTP Error 500"),
             Failure::Other
         );
+    }
+
+    #[test]
+    fn each_error_with_its_own_remedy_is_recognised() {
+        for (stderr, expected) in [
+            ("ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video", Failure::Unavailable),
+            ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", Failure::Unavailable),
+            ("[imgur][error] NotFoundError: Requested gallery could not be found", Failure::Unavailable),
+            ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", Failure::Country),
+            ("ERROR: [generic] This video is not available from your location due to geo restriction", Failure::Country),
+            ("ERROR: [youtube] x: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube", Failure::TooMany),
+            ("[x][error] HttpError: '429 Too Many Requests' for 'https://x'", Failure::TooMany),
+            ("ERROR: [generic] Unable to download webpage: [Errno -2] Name or service not known", Failure::Network),
+            ("ERROR: unable to download video data: The read operation timed out", Failure::Network),
+            ("ERROR: Postprocessing: Error opening output: No space left on device", Failure::Disk),
+            ("ERROR: unable to write data: [Errno 28] No space left on device", Failure::Disk),
+        ] {
+            assert_eq!(classify(stderr), expected, "{stderr}");
+        }
+    }
+
+    #[test]
+    fn a_warning_does_not_name_the_failure() {
+        let stderr = "WARNING: [youtube] HTTP Error 429: Too Many Requests. Retrying (1/3)...\n\
+                      ERROR: Postprocessing: Conversion failed!";
+        assert_eq!(classify(stderr), Failure::Format);
+    }
+
+    #[test]
+    fn the_log_hides_links_and_cookies() {
+        let cookies = ".x.com\tTRUE\t/\tTRUE\t0\tsession\ts3cret-value\n\
+                       .x.com\tTRUE\t/\tTRUE\t0\tlang\ten\n\
+                       .x.com\tTRUE\t/\tTRUE\t0\tlong\ts3cret-value-2\n";
+        let text = "[x][error] 'https://x.com/a?token=1' for s3cret-value-2\n\
+                    sent s3cret-value (see http://y.it/è), then magnet:?xt=urn:btih:aa";
+        assert_eq!(
+            redact(text, cookies),
+            "[x][error] '[link]' for [cookie]\nsent [cookie] (see [link] then [link]"
+        );
+        assert_eq!(redact("no link: 3/4 in en", cookies), "no link: 3/4 in en");
     }
 
     #[test]

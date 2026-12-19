@@ -37,9 +37,11 @@ function problem(links: string[]): string | null {
 
 /** The panel the corner + button opens, for links, a playlist, a magnet or a
  *  .torrent file. Escape or a tap outside closes it. It rises from the bottom
- *  and sinks back before `onClose` unmounts it. */
-export function AddSheet({ onClose }: { onClose: () => void }) {
-  const [text, setText] = useState('');
+ *  and sinks back before `onClose` unmounts it. `link` is already in the
+ *  field. */
+export function AddSheet({ link = '', onClose }: { link?: string; onClose: () => void }) {
+  const [text, setText] = useState(link);
+  const [incognito, setIncognito] = useState(false);
   const links = typedLinks(text);
   const url = links[0] ?? '';
   const many = links.length > 1;
@@ -67,7 +69,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
   const [changed, setChanged] = useState<Choices>();
   const choices = changed ?? last.data;
   const add = useMutation({
-    mutationFn: (sent: NewLink[]) => api.add(sent, choices),
+    mutationFn: (sent: NewLink[]) => api.add(sent, choices, incognito),
     onSuccess: () => {
       if (choices) client.setQueryData(CHOICES_KEY, choices);
       return added();
@@ -167,7 +169,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     >
       <div className="dl-sheet" role="dialog" aria-modal="true" aria-labelledby="add-title" onAnimationEnd={closed}>
         {read.data ? (
-          <TorrentFiles draft={read.data} consented={read.variables.consented} onAdded={added} onCancel={close} />
+          <TorrentFiles draft={read.data} consented={read.variables.consented} incognito={incognito} onAdded={added} onCancel={close} />
         ) : videos ? (
           <PlaylistVideos playlist={videos} pending={add.isPending} error={add.error} onAdd={add.mutate} onCancel={close} />
         ) : (
@@ -231,6 +233,20 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
                 onChange={setChanged}
               />
             )}
+            <label className="dl-row dl-wrap dl-choice">
+              <span className="dl-text">
+                <span className="dl-title block">{t('incognito.title')}</span>
+                <span className="dl-detail block">{t('incognito.help')}</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="form-check-input"
+                name="incognito"
+                checked={incognito}
+                onChange={() => setIncognito(!incognito)}
+              />
+            </label>
             {read.isPending && typeof read.variables.torrent === 'string' && (
               <p className="dl-note" role="status" style={{ marginTop: '0.875rem' }}>
                 {t('torrent.reading')}

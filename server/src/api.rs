@@ -1,18 +1,19 @@
 //! The HTTP API under `/api`, described in `docs/openapi.yaml`.
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tokio_util::io::ReaderStream;
+use tower_http::services::ServeFile;
 use url::Url;
 
 use crate::choices::{self, Choices};
 use crate::db::{self, Download};
+use crate::media;
 use crate::playlist::{self, Playlist};
 use crate::queue::Queue;
 use crate::routing;
@@ -31,6 +32,7 @@ pub fn router(queue: Queue) -> Router {
         .route("/api/downloads/{id}", axum::routing::delete(remove))
         .route("/api/downloads/{id}/pause", post(pause))
         .route("/api/downloads/{id}/resume", post(resume))
+        .route("/api/downloads/{id}/log", get(log))
         .route("/api/downloads/{id}/files/{index}", get(file))
         .route("/api/downloads/{id}/thumbnail", get(thumbnail))
         .route(
@@ -47,6 +49,7 @@ pub fn router(queue: Queue) -> Router {
         .route("/api/summary", get(summary))
         .route("/api/tools", get(tools))
         .route("/api/tools/check", post(check_tools))
+        .merge(crate::history::router())
         .merge(crate::torrents::api::router())
         .with_state(queue)
 }
@@ -104,6 +107,9 @@ struct NewDownload {
     url: String,
     /// Without them, those of the last link.
     choices: Option<Choices>,
+    /// Leaves no entry in the history.
+    #[serde(default)]
+    incognito: bool,
 }
 
 async fn last_choices(State(queue): State<Queue>) -> Result<Json<Choices>> {
@@ -126,7 +132,12 @@ fn chosen(conn: &Connection, choices: Option<Choices>) -> rusqlite::Result<Choic
 }
 
 /// Adds a link to the queue and returns the id of its download.
-fn queue_link(conn: &Connection, url: &Url, chosen: &Choices) -> rusqlite::Result<String> {
+fn queue_link(
+    conn: &Connection,
+    url: &Url,
+    chosen: &Choices,
+    incognito: bool,
+) -> rusqlite::Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let engine = routing::first_engine(url);
     db::insert(
@@ -137,6 +148,9 @@ fn queue_link(conn: &Connection, url: &Url, chosen: &Choices) -> rusqlite::Resul
         engine.as_str(),
     )?;
     choices::set(conn, &id, chosen)?;
+    if incognito {
+        db::set_incognito(conn, &id)?;
+    }
     Ok(id)
 }
 
@@ -144,6 +158,8 @@ fn queue_link(conn: &Connection, url: &Url, chosen: &Choices) -> rusqlite::Resul
 struct NewDownloads {
     links: Vec<Link>,
     choices: Option<Choices>,
+    #[serde(default)]
+    incognito: bool,
 }
 
 #[derive(Deserialize)]
@@ -183,7 +199,7 @@ async fn add_many(
         let tx = conn.transaction()?;
         let chosen = chosen(&tx, body.choices)?;
         for (url, title) in &links {
-            let id = queue_link(&tx, url, &chosen)?;
+            let id = queue_link(&tx, url, &chosen, body.incognito)?;
             if let Some(title) = title {
                 let title: String = title.chars().take(TITLE_LIMIT).collect();
                 db::set_title(&tx, &id, &title)?;
@@ -244,7 +260,7 @@ async fn add(
         let mut conn = queue.db();
         let tx = conn.transaction()?;
         let chosen = chosen(&tx, body.choices)?;
-        let id = queue_link(&tx, &url, &chosen)?;
+        let id = queue_link(&tx, &url, &chosen, body.incognito)?;
         let item = db::get(&tx, &id)?.ok_or_else(not_found)?;
         tx.commit()?;
         item
@@ -297,101 +313,109 @@ async fn resume(
 
 /// Removes a download from the list and deletes its files.
 async fn remove(State(queue): State<Queue>, Path(id): Path<String>) -> Result<StatusCode> {
-    let (item, torrent) = {
-        let conn = queue.db();
-        let item = db::get(&conn, &id)?.ok_or_else(not_found)?;
-        let torrent = torrents::metainfo(&conn, &id)?;
-        db::delete(&conn, &id)?;
-        // Under the same lock, so the queue cannot start it in between.
-        queue.stop(&id);
-        (item, torrent)
-    };
-    match torrent {
-        Some((metainfo, folder)) => {
-            queue.remove_torrent(&metainfo, &folder).await;
-            queue.torrents.wake();
-        }
-        None => queue.remove_files(&item, true).await,
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let found = queue.remove(&id).await?;
+    found
+        .then_some(StatusCode::NO_CONTENT)
+        .ok_or_else(not_found)
+}
+
+#[derive(Serialize)]
+struct Log {
+    log: String,
+}
+
+async fn log(State(queue): State<Queue>, Path(id): Path<String>) -> Result<Json<Log>> {
+    let log = db::log(&queue.db(), &id)?.ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "There are no details of this download.".into(),
+        )
+    })?;
+    Ok(Json(Log { log }))
+}
+
+#[derive(Deserialize)]
+struct Show {
+    /// For the page to show, not for the browser to save.
+    #[serde(default)]
+    inline: bool,
 }
 
 async fn file(
     State(queue): State<Queue>,
     Path((id, index)): Path<(String, usize)>,
+    Query(show): Query<Show>,
+    request: Request,
 ) -> Result<Response> {
     let item = db::get(&queue.db(), &id)?.ok_or_else(not_found)?;
     let entry = item.files.get(index).ok_or_else(not_found)?;
     let path = queue.config.downloads_dir.join(&entry.path);
     // A torrent saves its files in folders; the browser wants a plain name.
     let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-    let disposition = format!("attachment; filename*=UTF-8''{}", percent_encode(name));
-    send(&path, mime(&entry.path), Some(disposition)).await
+    let shown = show.inline && media::kind(name).is_some();
+    let disposition = format!(
+        "{}; filename*=UTF-8''{}",
+        if shown { "inline" } else { "attachment" },
+        percent_encode(name)
+    );
+    send(&path, request, Some(disposition)).await
 }
 
-async fn thumbnail(State(queue): State<Queue>, Path(id): Path<String>) -> Result<Response> {
+async fn thumbnail(
+    State(queue): State<Queue>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response> {
     let item = db::get(&queue.db(), &id)?.ok_or_else(not_found)?;
     let own = queue.config.thumbnail(&id);
     if tokio::fs::try_exists(&own).await.unwrap_or(false) {
-        return send(&own, "image/jpeg", None).await;
+        return send(&own, request, None).await;
     }
     // An image download is its own thumbnail.
     let image = item
         .files
         .iter()
-        .find(|file| mime(&file.path).starts_with("image/"))
+        .find(|file| media::kind(&file.path) == Some("image"))
         .ok_or_else(not_found)?;
-    send(
-        &queue.config.downloads_dir.join(&image.path),
-        mime(&image.path),
-        None,
-    )
-    .await
+    let path = queue.config.downloads_dir.join(&image.path);
+    send(&path, request, None).await
 }
 
+/// Sends a file, or the part of it the request asks for: Safari plays a video
+/// only from a server that can send parts.
 async fn send(
     path: &std::path::Path,
-    content_type: &'static str,
+    request: Request,
     disposition: Option<String>,
 ) -> Result<Response> {
-    let file = tokio::fs::File::open(path).await.map_err(|_| {
+    let gone = || {
         ApiError(
             StatusCode::NOT_FOUND,
             "The file is no longer on the server.".into(),
         )
+    };
+    let response = ServeFile::new(path).try_call(request).await;
+    let mut response = response.map_err(|error| {
+        tracing::warn!(%error, "[developer] Could not open a downloaded file");
+        gone()
     })?;
-    let length = file.metadata().await.map(|m| m.len()).ok();
-    let mut response = Body::from_stream(ReaderStream::new(file)).into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    if let Some(length) = length {
-        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    if response.status() == StatusCode::NOT_FOUND {
+        return Err(gone());
     }
+    let name = path.to_string_lossy();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(media::mime(&name)),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     if let Some(value) = disposition.and_then(|d| HeaderValue::from_str(&d).ok()) {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
-    Ok(response)
-}
-
-fn mime(name: &str) -> &'static str {
-    let ext = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "mp4" | "m4v" => "video/mp4",
-        "webm" => "video/webm",
-        "mkv" => "video/x-matroska",
-        "mov" => "video/quicktime",
-        "m4a" => "audio/mp4",
-        "mp3" => "audio/mpeg",
-        "opus" | "ogg" => "audio/ogg",
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => "application/octet-stream",
-    }
+    Ok(response.map(Body::new))
 }
 
 /// RFC 5987 encoding for a `filename*` value.
@@ -808,11 +832,130 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mime_follows_the_extension() {
-        assert_eq!(mime("a.GIF"), "image/gif");
-        assert_eq!(mime("a.mp4"), "video/mp4");
-        assert_eq!(mime("noext"), "application/octet-stream");
+    /// Adds a finished download with one file.
+    fn finished(queue: &Queue, root: &std::path::Path, name: &str, content: &str) {
+        std::fs::create_dir_all(root.join("downloads")).expect("dir");
+        std::fs::write(root.join("downloads").join(name), content).expect("file");
+        db::insert(&queue.db(), "a", "https://x.com/a", "x.com", "yt-dlp").expect("insert");
+        let files = [crate::db::File {
+            path: name.into(),
+            size: content.len() as i64,
+        }];
+        db::finish(&mut queue.db(), "a", &files, Some("Clip")).expect("finish");
+    }
+
+    async fn get_part(app: &Router, uri: &str, range: &str) -> Response {
+        let request = Request::get(uri)
+            .header(header::RANGE, range)
+            .body(Body::empty())
+            .expect("request");
+        app.clone().oneshot(request).await.expect("response")
+    }
+
+    #[tokio::test]
+    async fn a_player_gets_the_part_of_a_video_it_asks_for() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        finished(&queue, root.path(), "Clip.mp4", "0123456789");
+        let uri = "/api/downloads/a/files/0?inline=true";
+        let response = get_part(&app, uri, "bytes=2-4").await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let headers = response.headers().clone();
+        assert_eq!(headers[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(headers[header::CONTENT_LENGTH], "3");
+        assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(
+            headers[header::CONTENT_DISPOSITION],
+            "inline; filename*=UTF-8''Clip.mp4"
+        );
+        let body = response.into_body().collect().await.expect("body");
+        assert_eq!(body.to_bytes(), "234");
+        assert_eq!(
+            get_part(&app, uri, "bytes=20-30").await.status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+        std::fs::remove_file(root.path().join("downloads/Clip.mp4")).expect("remove");
+        let (status, body) = call(&app, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("no longer on the server"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_page_in_a_torrent_is_never_shown() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        finished(&queue, root.path(), "x.html", "<script>");
+        let request = Request::get("/api/downloads/a/files/0?inline=true")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str();
+        assert!(disposition.expect("text").starts_with("attachment;"));
+    }
+
+    #[tokio::test]
+    async fn the_history_is_searched_and_deleted() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        finished(&queue, root.path(), "Clip.mp4", "x");
+        let (_, body) = call(&app, "GET", "/api/history?search=cl", None).await;
+        let found: serde_json::Value = serde_json::from_str(&body).expect("json");
+        let entry = &found["entries"][0];
+        assert_eq!(
+            (entry["title"].as_str(), entry["url"].as_str()),
+            (Some("Clip"), Some("https://x.com/a"))
+        );
+        let uri = format!("/api/history/{}", entry["id"]);
+        let delete = || call(&app, "DELETE", &uri, None);
+        assert_eq!(delete().await.0, StatusCode::NO_CONTENT);
+        assert_eq!(delete().await.0, StatusCode::NOT_FOUND);
+        let empty = r#"{"entries":[],"more":false}"#;
+        assert_eq!(call(&app, "GET", "/api/history", None).await.1, empty);
+        assert_eq!(db::list(&queue.db()).expect("list").len(), 1);
+
+        crate::history::record(&queue.db(), "a").expect("record");
+        let (status, _) = call(&app, "DELETE", "/api/history", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "GET", "/api/history", None).await.1, empty);
+    }
+
+    #[tokio::test]
+    async fn an_incognito_link_or_torrent_is_not_remembered() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        let one = r#"{"url":"https://x.com/1","incognito":true}"#;
+        let many = r#"{"links":[{"url":"https://x.com/2"}],"incognito":true}"#;
+        for (uri, body) in [("/api/downloads", one), ("/api/downloads/batch", many)] {
+            let (status, _) = call(&app, "POST", uri, Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED);
+        }
+        let hash = queue.read_torrent(TORRENT.to_vec()).expect("draft").hash;
+        let body = serde_json::json!({
+            "hash": hash, "files": [0], "without_vpn": true, "incognito": true
+        });
+        let (status, _) = call(&app, "POST", "/api/torrents", Some(&body.to_string())).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let items = db::list(&queue.db()).expect("list");
+        assert_eq!(items.len(), 3);
+        for item in items {
+            db::finish(&mut queue.db(), &item.id, &[], None).expect("finish");
+        }
+        let (_, body) = call(&app, "GET", "/api/history", None).await;
+        assert_eq!(body, r#"{"entries":[],"more":false}"#);
+    }
+
+    #[tokio::test]
+    async fn the_log_is_there_only_after_a_failure_that_wrote_one() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        db::insert(&queue.db(), "a", "https://x.com/a", "x.com", "yt-dlp").expect("insert");
+        let log = || call(&app, "GET", "/api/downloads/a/log", None);
+        assert_eq!(log().await.0, StatusCode::NOT_FOUND);
+        db::fail(&queue.db(), "a", "other", "no", Some("line")).expect("fail");
+        assert_eq!(log().await, (StatusCode::OK, r#"{"log":"line"}"#.into()));
     }
 
     #[tokio::test]
@@ -904,7 +1047,7 @@ mod tests {
         let root = tempfile::tempdir().expect("dir");
         let (app, queue) = app(root.path());
         let hash = queue.read_torrent(TORRENT.to_vec()).expect("draft").hash;
-        let added = queue.add_torrent(&hash, &[0], true).await;
+        let added = queue.add_torrent(&hash, &[0], true, false).await;
         let uri = format!("/api/downloads/{}/seeding", added.expect("added").id);
         let change = |body: &'static str| call(&app, "PATCH", &uri, Some(body));
         assert_eq!(change(r#"{"active":false}"#).await.0, StatusCode::CONFLICT);

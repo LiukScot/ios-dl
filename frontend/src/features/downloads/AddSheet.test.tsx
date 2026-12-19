@@ -44,11 +44,25 @@ describe('AddSheet', () => {
     type(document.querySelector('#add-url')!, 'https://ex.ample/v');
     act(() => document.querySelector('form')!.requestSubmit());
     await settle();
-    expect(fetch).toHaveBeenCalledWith('/api/downloads/batch', expect.objectContaining({ body: JSON.stringify({ links: [{ url: 'https://ex.ample/v' }] }) }));
+    expect(fetch).toHaveBeenCalledWith('/api/downloads/batch', expect.objectContaining({ body: JSON.stringify({ links: [{ url: 'https://ex.ample/v' }], incognito: false }) }));
     expect(backdrop().dataset.closing).toBe('true');
     expect(onClose).not.toHaveBeenCalled();
     act(() => document.querySelector('form')!.dispatchEvent(new AnimationEvent('animationend', { animationName: 'dl-sheet-out', bubbles: true })));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('opens with a link of the history and keeps it out of it on request, once', async () => {
+    const fetch = serve({ 'POST /api/downloads/batch': { body: { added: 1 } }, 'GET /api/downloads': { body: [] } });
+    await render(<AddSheet link="https://ex.ample/v" onClose={() => {}} />);
+    const incognito = document.querySelector<HTMLInputElement>('[name="incognito"]')!;
+    expect(incognito.checked).toBe(false);
+    act(() => incognito.click());
+    act(() => document.querySelector('form')!.requestSubmit());
+    await settle();
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/downloads/batch',
+      expect.objectContaining({ body: JSON.stringify({ links: [{ url: 'https://ex.ample/v' }], incognito: true }) })
+    );
   });
 
   it('closes on Escape', async () => {
@@ -98,7 +112,7 @@ describe('AddSheet', () => {
       expect(button('Download 2 links').type).toBe('submit');
       await submit();
       expect(posts(fetch)).toEqual([
-        ['/api/downloads/batch', { links: [{ url: 'https://ex.ample/1' }, { url: 'https://ex.ample/2' }], choices: choices() }]
+        ['/api/downloads/batch', { links: [{ url: 'https://ex.ample/1' }, { url: 'https://ex.ample/2' }], choices: choices(), incognito: false }]
       ]);
       expect(backdrop().dataset.closing).toBe('true');
     });
@@ -167,7 +181,7 @@ describe('AddSheet', () => {
       const link = ({ url, title }: ReturnType<typeof entry>) => ({ url, title });
       expect(posts(fetch)).toEqual([
         ['/api/playlist', { url: 'https://www.youtube.com/playlist?list=PL1' }],
-        ['/api/downloads/batch', { links: [link(entry(1)), link(entry(3))], choices: choices() }]
+        ['/api/downloads/batch', { links: [link(entry(1)), link(entry(3))], choices: choices(), incognito: false }]
       ]);
     });
 
@@ -271,6 +285,7 @@ describe('AddSheet', () => {
       await submit();
       expect(sent(fetch)).toEqual({
         links: [{ url: 'https://ex.ample/v' }],
+        incognito: false,
         choices: choices({ media: 'audio', quality: '720p', audio_format: 'mp3', subtitles: true })
       });
     });
@@ -282,7 +297,7 @@ describe('AddSheet', () => {
       expect(row()!.disabled).toBe(true);
       expect(row()!.textContent).toContain('No database.');
       await submit();
-      expect(sent(fetch)).toEqual({ links: [{ url: 'https://ex.ample/v' }] });
+      expect(sent(fetch)).toEqual({ links: [{ url: 'https://ex.ample/v' }], incognito: false });
     });
 
     it('are not offered for a magnet, which ignores them', async () => {
@@ -323,6 +338,7 @@ describe('AddSheet', () => {
       const fetch = serve(routes);
       await render(<AddSheet onClose={vi.fn()} />);
       type(document.querySelector('#add-url')!, magnet);
+      act(() => document.querySelector<HTMLInputElement>('[name="incognito"]')!.click());
       await submit();
       expect(document.querySelector('[role="alert"]')!.textContent).toContain('The VPN is off.');
       routes['POST /api/torrents/magnet'] = { body: draft };
@@ -338,7 +354,7 @@ describe('AddSheet', () => {
       expect(switches[0].checked).toBe(false);
       expect(button('Download').textContent).toBe('Download · 1.9 GB');
       await submit();
-      expect(sent(fetch, '/api/torrents')).toEqual([{ hash: 'h', files: [0], without_vpn: true }]);
+      expect(sent(fetch, '/api/torrents')).toEqual([{ hash: 'h', files: [0], without_vpn: true, incognito: true }]);
       expect(backdrop().dataset.closing).toBe('true');
     });
 

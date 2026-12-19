@@ -12,6 +12,8 @@ mod api;
 mod choices;
 mod db;
 mod engine;
+mod history;
+mod media;
 mod playlist;
 mod queue;
 mod routing;

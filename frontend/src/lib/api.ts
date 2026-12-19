@@ -32,6 +32,8 @@ const download = z.object({
   eta: z.number().nullable(),
   error_kind: z.string().nullable(),
   error: z.string().nullable(),
+  /** `api.log` has what the program wrote before it failed. */
+  has_log: z.boolean(),
   created_at: z.number(),
   finished_at: z.number().nullable(),
   files: z.array(z.object({ path: z.string(), size: z.number() })),
@@ -39,6 +41,21 @@ const download = z.object({
 });
 
 export type Download = z.infer<typeof download>;
+
+const historyEntry = z.object({
+  id: z.number(),
+  url: z.string(),
+  site: z.string(),
+  title: z.string().nullable(),
+  kind: z.string().nullable(),
+  size: z.number(),
+  finished_at: z.number(),
+  /** The download, while the server still has its files. */
+  download_id: z.string().nullable()
+});
+export type HistoryEntry = z.infer<typeof historyEntry>;
+
+const history = z.object({ entries: z.array(historyEntry), more: z.boolean() });
 
 const choices = z.object({
   media: z.enum(['video', 'audio']),
@@ -154,9 +171,10 @@ export const api = {
   /** The choices of the last link. */
   choices: () => request('/api/choices', choices),
   /** Queues up to 500 links with the same choices: all of them or none.
-   *  Without `choices` the server takes those of the last link. */
-  add: (links: NewLink[], choices?: Choices) =>
-    request('/api/downloads/batch', z.object({ added: z.number() }), { method: 'POST', body: JSON.stringify({ links, choices }) }),
+   *  Without `choices` the server takes those of the last link. An
+   *  `incognito` link leaves nothing in the history. */
+  add: (links: NewLink[], choices: Choices | undefined, incognito: boolean) =>
+    request('/api/downloads/batch', z.object({ added: z.number() }), { method: 'POST', body: JSON.stringify({ links, choices, incognito }) }),
   /** Lists a playlist or a channel without downloading it. */
   readPlaylist: (url: string, signal: AbortSignal) => request('/api/playlist', playlist, { method: 'POST', body: JSON.stringify({ url }), signal }),
   settings: () => request('/api/settings', settings),
@@ -165,6 +183,15 @@ export const api = {
   resume: (id: string) => request(`/api/downloads/${id}/resume`, download, { method: 'POST' }),
   resumeWithoutVpn: (id: string) => request(`/api/downloads/${id}/resume?without_vpn=true`, download, { method: 'POST' }),
   remove: (id: string) => request(`/api/downloads/${id}`, null, { method: 'DELETE' }),
+  log: (id: string) => request(`/api/downloads/${id}/log`, z.object({ log: z.string() })),
+  /** The newest entries that match `search`, or those older than the entry `before`. */
+  history: (search: string, before: number | null) => {
+    const query = new URLSearchParams({ search });
+    if (before !== null) query.set('before', String(before));
+    return request(`/api/history?${query}`, history);
+  },
+  removeHistory: (id: number) => request(`/api/history/${id}`, null, { method: 'DELETE' }),
+  clearHistory: () => request('/api/history', null, { method: 'DELETE' }),
   cookies: () => request('/api/cookies', z.array(cookieSite)),
   /** Sends a cookies.txt file; returns the sites it held. Their cookies
    *  replace the stored ones; other sites keep theirs. */
@@ -181,8 +208,8 @@ export const api = {
   readMagnet: (magnet: string, without_vpn: boolean, signal: AbortSignal) =>
     request('/api/torrents/magnet', draft, { method: 'POST', body: JSON.stringify({ magnet, without_vpn }), signal }),
   readTorrentFile: (file: File, signal: AbortSignal) => request('/api/torrents/file', draft, { method: 'POST', body: file, signal }),
-  addTorrent: (hash: string, files: number[], without_vpn: boolean) =>
-    request('/api/torrents', download, { method: 'POST', body: JSON.stringify({ hash, files, without_vpn }) }),
+  addTorrent: (hash: string, files: number[], without_vpn: boolean, incognito: boolean) =>
+    request('/api/torrents', download, { method: 'POST', body: JSON.stringify({ hash, files, without_vpn, incognito }) }),
   changeSeeding: (id: string, change: SeedingChange) =>
     request(`/api/downloads/${id}/seeding`, download, { method: 'PATCH', body: JSON.stringify(change) })
 };
