@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { fileUrl, type Download, type SeedingChange, type Torrent } from '../../lib/api';
 import { bytes, duration, ratio } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { limitReached, title, typedNumber } from './model';
+import { limitReached, typedNumber } from './model';
 import { useAsksFirst } from './useTorrents';
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -51,9 +51,6 @@ export function SeedingDetails({
   const again = () => {
     if (!withoutVpn) onChange({ active: true });
     else if (window.confirm(`${t('torrent.warning.title')} ${t('torrent.warning.text')}`)) onChange({ active: true, without_vpn: true });
-  };
-  const remove = () => {
-    if (window.confirm(t(stopped ? 'confirm.removeFiles' : 'confirm.removeSeeding', { name: title(item) }))) onRemove();
   };
 
   return (
@@ -106,7 +103,7 @@ export function SeedingDetails({
             {t('action.save')}
           </a>
         )}
-        <button type="button" className="btn btn-outline-light" onClick={remove}>
+        <button type="button" className="btn btn-outline-light" onClick={onRemove}>
           <Trash2 size={18} aria-hidden />
           {t('action.removeFiles')}
         </button>

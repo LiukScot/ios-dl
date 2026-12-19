@@ -20,8 +20,8 @@ feature of the iOS app ([roadmap](roadmap.md)).
 | Shortcuts actions | YTDLnis (Tasker), Palladium | A Shortcuts action takes a URL and starts a download. It cannot set yt-dlp options. | phase 2 |
 | Add through the API | — | `POST` a link to the server and it joins the queue. It cannot set yt-dlp options. | done |
 | Paste a link | all | Paste a link in the web page and download it. | done |
-| Batch from a list | YTDLnis | Paste or import many links and queue them all. | planned |
-| Playlists and channels | Seal, YTDLnis, Palladium, OVD, 4K+, Stacher | Download a whole playlist or pick items from it. | planned |
+| Batch from a list | YTDLnis | Paste up to 500 links, one per line, and queue them all with the same choices. A line that is not a link is named and nothing is added. Importing a file of links is not built. | partial |
+| Playlists and channels | Seal, YTDLnis, Palladium, OVD, 4K+, Stacher | Paste the link of a playlist or channel and pick its videos from a list of at most 500. A video opened from a playlist downloads alone, and the panel offers the others ([how](ytdlp-runtime.md#playlists-and-many-links)). | done |
 | Subscriptions | YTDLnis, 4K+ | Follow a channel or playlist and get new uploads downloaded. | planned |
 
 ## Torrents
@@ -72,11 +72,11 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Embed metadata | Seal, YTDLnis, cobalt, Parabolic, OVD | Title, artist and date are in the saved file. | planned |
+| Embed metadata | Seal, YTDLnis, cobalt, Parabolic, OVD | Title, artist and date are in the saved file ([how](ytdlp-runtime.md#what-goes-in-the-file)). | done |
 | Metadata editor | YTDLnis | Edit the metadata before saving. | planned |
-| Thumbnail | Seal, YTDLnis | Embed the thumbnail or save it apart. | partial |
+| Thumbnail | Seal, YTDLnis | The thumbnail is the cover of the saved file, except a video kept in its original format. | done |
 | Subtitles | Seal, YTDLnis, cobalt, Parabolic, OVD, 4K+ | Pick languages; embed or save them. Today: English and Italian inside the video, when the author wrote them. | partial |
-| Chapters | YTDLnis | Embed chapters, or split the file by chapter. | planned |
+| Chapters | YTDLnis | The file has the chapters of the site. Splitting by chapter is not built. | partial |
 | SponsorBlock | Seal, YTDLnis, OVD | Remove sponsor segments or mark them as chapters. | planned |
 | DeArrow titles | YTDLnis | Use the community title instead of the clickbait one. | planned |
 
@@ -84,12 +84,12 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. The page shows one list: running and paused first, then waiting, then ready with the newest first. Failed downloads sit apart, above it. | done |
-| Parallel downloads | YTDLnis, Parabolic, OVD | Set how many run at once (`ONE_DL_PARALLEL`, default 2); not yet in Settings. | partial |
+| Queue | YTDLnis, Palladium, OVD, 4K+, Stacher | Several downloads wait and run in order. The page shows one list: running and paused first, then waiting, then ready with the newest first. Failed downloads sit apart, above it. Removing a download asks first, whatever its state. | done |
+| Parallel downloads | YTDLnis, Parabolic, OVD | Set in Settings how many links run at once, from 1 to 5, without a restart. `ONE_DL_PARALLEL` (default 2) counts until then. | done |
 | Pause and resume | YTDLnis, OVD | Pause a download and resume it later. | done |
 | Retry | YTDLnis | Retry a failed or cancelled download. | done |
 | Schedule | YTDLnis | Start a download at a date and time. | planned |
-| Search the queue | YTDLnis | Find a download by title. | planned |
+| Search the queue | YTDLnis | With 10 downloads or more, a field finds them by words of the title or the site. | done |
 | Background downloads | YTDLnis, Palladium | A download continues after the browser tab is closed. | done |
 
 ## Saving

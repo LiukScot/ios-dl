@@ -6,6 +6,7 @@ import { api } from '../../lib/api';
 import { date } from '../../lib/format';
 import { t, tCount } from '../../lib/i18n';
 import { findSites, lastUpdate } from './cookies';
+import { DownloadsSection } from './DownloadsSection';
 import { ToolsSection } from './ToolsSection';
 import { TorrentsSection } from './TorrentsSection';
 
@@ -138,6 +139,7 @@ export function SettingsPage({ site }: { site: string | null }) {
           )}
         </div>
       </section>
+      <DownloadsSection />
       <TorrentsSection />
       <ToolsSection />
     </>

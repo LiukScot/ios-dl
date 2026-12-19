@@ -25,6 +25,15 @@ export function group(items: Download[]): Groups {
   };
 }
 
+/** The downloads whose title or site contains every word of `query`. */
+export function search(items: Download[], query: string): Download[] {
+  const words = query.toLocaleLowerCase().split(/\s+/);
+  return items.filter((item) => {
+    const text = `${title(item)} ${item.site}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 export function title(item: Download): string {
   return item.title ?? item.url.replace(/^https?:\/\/(www\.)?/, '');
 }
@@ -78,6 +87,13 @@ export function vpnRule(torrents: Torrents): string {
   if (torrents.vpn === 'on') return t('vpn.use');
   if (torrents.vpn === 'off') return t('vpn.wait');
   return t(asksFirst(torrents) ? 'vpn.ask' : 'vpn.skip');
+}
+
+/** What to ask before removing a download, whatever its state. */
+export function removalQuestion(item: Download): string {
+  const name = title(item);
+  if (item.status !== 'done') return t('confirm.remove', { name });
+  return t(item.torrent && !item.torrent.stopped ? 'confirm.removeSeeding' : 'confirm.removeFiles', { name });
 }
 
 /** The choices in one line. Those the other medium ignores are left out. */

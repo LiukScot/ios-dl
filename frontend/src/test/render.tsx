@@ -56,9 +56,9 @@ export const settle = () =>
   });
 
 /** Types `text` in a field as a user does, so React sees the change. */
-export function type(field: HTMLInputElement, text: string) {
+export function type(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }

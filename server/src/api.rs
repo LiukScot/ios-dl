@@ -6,19 +6,28 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
+use url::Url;
 
 use crate::choices::{self, Choices};
 use crate::db::{self, Download};
+use crate::playlist::{self, Playlist};
 use crate::queue::Queue;
 use crate::routing;
 use crate::tools::Status;
 use crate::torrents::store as torrents;
 
+/// With more at once, sites start to refuse the server.
+const MAX_PARALLEL: u32 = 5;
+/// The most characters kept of a title the interface sends.
+const TITLE_LIMIT: usize = 300;
+
 pub fn router(queue: Queue) -> Router {
     Router::new()
         .route("/api/downloads", get(list).post(add))
+        .route("/api/downloads/batch", post(add_many))
         .route("/api/downloads/{id}", axum::routing::delete(remove))
         .route("/api/downloads/{id}/pause", post(pause))
         .route("/api/downloads/{id}/resume", post(resume))
@@ -33,6 +42,8 @@ pub fn router(queue: Queue) -> Router {
             axum::routing::delete(delete_cookie),
         )
         .route("/api/choices", get(last_choices))
+        .route("/api/playlist", post(read_playlist))
+        .route("/api/settings", get(settings).put(set_settings))
         .route("/api/summary", get(summary))
         .route("/api/tools", get(tools))
         .route("/api/tools/check", post(check_tools))
@@ -99,28 +110,141 @@ async fn last_choices(State(queue): State<Queue>) -> Result<Json<Choices>> {
     Ok(Json(choices::last(&queue.db())?))
 }
 
+fn refused(message: &str) -> ApiError {
+    ApiError(StatusCode::UNPROCESSABLE_ENTITY, message.into())
+}
+
+fn parse_link(text: &str) -> Result<Url> {
+    routing::parse_link(text).ok_or_else(|| refused("This is not a web link (http or https)."))
+}
+
+fn chosen(conn: &Connection, choices: Option<Choices>) -> rusqlite::Result<Choices> {
+    match choices {
+        Some(choices) => Ok(choices),
+        None => choices::last(conn),
+    }
+}
+
+/// Adds a link to the queue and returns the id of its download.
+fn queue_link(conn: &Connection, url: &Url, chosen: &Choices) -> rusqlite::Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let engine = routing::first_engine(url);
+    db::insert(
+        conn,
+        &id,
+        url.as_str(),
+        &routing::site(url),
+        engine.as_str(),
+    )?;
+    choices::set(conn, &id, chosen)?;
+    Ok(id)
+}
+
+#[derive(Deserialize)]
+struct NewDownloads {
+    links: Vec<Link>,
+    choices: Option<Choices>,
+}
+
+#[derive(Deserialize)]
+struct Link {
+    url: String,
+    /// Shown until the download says its own.
+    title: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Added {
+    added: usize,
+}
+
+/// Queues many links with the same choices: all of them, or none when one is
+/// not a web link.
+async fn add_many(
+    State(queue): State<Queue>,
+    Json(body): Json<NewDownloads>,
+) -> Result<(StatusCode, Json<Added>)> {
+    if body.links.is_empty() || body.links.len() > playlist::LIMIT {
+        return Err(refused(&format!(
+            "Add between 1 and {} links at once.",
+            playlist::LIMIT
+        )));
+    }
+    let links = body
+        .links
+        .iter()
+        .map(|link| {
+            let title = link.title.as_deref().map(str::trim);
+            Ok((parse_link(&link.url)?, title.filter(|t| !t.is_empty())))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    {
+        let mut conn = queue.db();
+        let tx = conn.transaction()?;
+        let chosen = chosen(&tx, body.choices)?;
+        for (url, title) in &links {
+            let id = queue_link(&tx, url, &chosen)?;
+            if let Some(title) = title {
+                let title: String = title.chars().take(TITLE_LIMIT).collect();
+                db::set_title(&tx, &id, &title)?;
+            }
+        }
+        tx.commit()?;
+    }
+    queue.wake();
+    let added = links.len();
+    Ok((StatusCode::CREATED, Json(Added { added })))
+}
+
+#[derive(Deserialize)]
+struct PlaylistLink {
+    url: String,
+}
+
+async fn read_playlist(
+    State(queue): State<Queue>,
+    Json(body): Json<PlaylistLink>,
+) -> Result<Json<Playlist>> {
+    let url = parse_link(&body.url)?;
+    let list = queue.read_playlist(&url).await;
+    list.map(Json).map_err(|message| refused(&message))
+}
+
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    /// Links that download at the same time. Torrents have their own limit.
+    parallel: u32,
+}
+
+async fn settings(State(queue): State<Queue>) -> Result<Json<Settings>> {
+    let parallel = queue.parallel(&queue.db())?;
+    Ok(Json(Settings { parallel }))
+}
+
+async fn set_settings(
+    State(queue): State<Queue>,
+    Json(settings): Json<Settings>,
+) -> Result<Json<Settings>> {
+    if !(1..=MAX_PARALLEL).contains(&settings.parallel) {
+        return Err(refused(&format!(
+            "Between 1 and {MAX_PARALLEL} links can download at once."
+        )));
+    }
+    db::set_parallel(&queue.db(), settings.parallel)?;
+    queue.wake();
+    Ok(Json(settings))
+}
+
 async fn add(
     State(queue): State<Queue>,
     Json(body): Json<NewDownload>,
 ) -> Result<(StatusCode, Json<Download>)> {
-    let url = routing::parse_link(&body.url).ok_or_else(|| {
-        ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "This is not a web link (http or https).".into(),
-        )
-    })?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let site = routing::site(&url);
+    let url = parse_link(&body.url)?;
     let item = {
         let mut conn = queue.db();
         let tx = conn.transaction()?;
-        let engine = routing::first_engine(&url);
-        db::insert(&tx, &id, url.as_str(), &site, engine.as_str())?;
-        let chosen = match body.choices {
-            Some(chosen) => chosen,
-            None => choices::last(&tx)?,
-        };
-        choices::set(&tx, &id, &chosen)?;
+        let chosen = chosen(&tx, body.choices)?;
+        let id = queue_link(&tx, &url, &chosen)?;
         let item = db::get(&tx, &id)?.ok_or_else(not_found)?;
         tx.commit()?;
         item
@@ -415,6 +539,87 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn many_links_join_the_queue_together_or_not_at_all() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, queue) = app(root.path());
+        let add = |links: serde_json::Value| {
+            let app = app.clone();
+            let body = serde_json::json!({"links": links, "choices": {
+                "media": "audio", "quality": "best", "video_format": "mp4",
+                "audio_format": "mp3", "subtitles": false
+            }})
+            .to_string();
+            async move { call(&app, "POST", "/api/downloads/batch", Some(&body)).await }
+        };
+        let bad = serde_json::json!([{"url": "https://ex.ample/1"}, {"url": "ftp://x"}]);
+        assert_eq!(add(bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        let many = vec![serde_json::json!({"url": "https://ex.ample/1"}); playlist::LIMIT + 1];
+        assert_eq!(add(many.into()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            add(serde_json::json!([])).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert!(db::list(&queue.db()).expect("list").is_empty());
+
+        let long = "a".repeat(400);
+        let good = serde_json::json!([
+            {"url": "https://ex.ample/1", "title": long},
+            {"url": "https://i.redd.it/a.gif", "title": " "}
+        ]);
+        let (status, body) = add(good).await;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::CREATED, r#"{"added":2}"#)
+        );
+        let items = db::list(&queue.db()).expect("list");
+        let title = items[0].title.as_deref().expect("title");
+        assert_eq!(title.len(), TITLE_LIMIT);
+        assert_eq!(
+            (items[1].title.as_deref(), items[1].engine.as_str()),
+            (None, "gallery-dl")
+        );
+        for item in &items {
+            assert_eq!(item.choices.media, choices::Media::Audio);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_playlist_is_read_from_a_web_link_only() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = crate::queue::tests::fake_queue(root.path());
+        let app = router(queue);
+        let read = |url: &str| {
+            let (app, body) = (app.clone(), serde_json::json!({ "url": url }).to_string());
+            async move { call(&app, "POST", "/api/playlist", Some(&body)).await }
+        };
+        assert_eq!(read("--exec=rm").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, body) = read("https://ex.ample/login").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body.contains("cookie in Settings"), "{body}");
+        let (status, body) = read("https://ex.ample/image").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, r#"{"title":null,"entries":[],"more":false}"#);
+    }
+
+    #[tokio::test]
+    async fn the_number_of_parallel_downloads_starts_from_the_container() {
+        let root = tempfile::tempdir().expect("dir");
+        let (app, _) = app(root.path());
+        let get = || call(&app, "GET", "/api/settings", None);
+        assert_eq!(get().await.1, r#"{"parallel":1}"#);
+        for (parallel, expected) in [
+            (0, StatusCode::UNPROCESSABLE_ENTITY),
+            (6, StatusCode::UNPROCESSABLE_ENTITY),
+            (5, StatusCode::OK),
+        ] {
+            let body = serde_json::json!({ "parallel": parallel }).to_string();
+            let (status, _) = call(&app, "PUT", "/api/settings", Some(&body)).await;
+            assert_eq!(status, expected, "{parallel}");
+        }
+        assert_eq!(get().await.1, r#"{"parallel":5}"#);
     }
 
     #[tokio::test]

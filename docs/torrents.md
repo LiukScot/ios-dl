@@ -20,8 +20,8 @@ reach another download's files. The library creates every file of a torrent,
 also those not chosen, because pieces cross file borders; one-dl deletes them
 when the torrent is done.
 
-Three torrents download at once, apart from the downloads `ONE_DL_PARALLEL`
-counts. A torrent that only seeds takes no place; one that nobody shares keeps
+Three torrents download at once, apart from the links, whose number is in
+Settings. A torrent that only seeds takes no place; one that nobody shares keeps
 its place until it is paused or removed.
 
 ## VPN

@@ -46,7 +46,7 @@ export function LinkChoices({ choices, note, onChange }: { choices: Choices | un
         disabled={!choices}
         onClick={() => {
           // iOS leaves the focus in the link field, whose keyboard would cover the choices.
-          if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+          if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
           setOpen(!open);
         }}
       >

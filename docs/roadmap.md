@@ -29,10 +29,13 @@ others get one each:
    format, last choices ([how it works](ytdlp-runtime.md#choices-for-a-link)).
    Left: codec choice, audio language / dub track, bitrate, video without
    audio, presets, per-site rules.
-6. **Many links.** Playlists and channels, batch from a list, parallel downloads
-   in Settings, search the queue, schedule, subscriptions.
-7. **What goes in the file.** Embed metadata, thumbnail, subtitles, chapters,
-   SponsorBlock, DeArrow titles, synced lyrics, metadata editor, file name
+6. **Many links.** Built: playlists and channels, many links pasted at once,
+   parallel downloads in Settings, search the queue
+   ([how it works](ytdlp-runtime.md#playlists-and-many-links)). Left: import a
+   file of links, schedule, subscriptions.
+7. **What goes in the file.** Built: metadata, thumbnail, chapters
+   ([how it works](ytdlp-runtime.md#what-goes-in-the-file)). Left: subtitle
+   languages, split by chapter, SponsorBlock, DeArrow titles, synced lyrics, metadata editor, file name
    template, folders by site or playlist.
 8. **History and library.** History, incognito, player and gallery, logs, errors
    that say what to do.

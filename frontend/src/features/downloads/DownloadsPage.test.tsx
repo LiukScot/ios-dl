@@ -20,6 +20,28 @@ describe('DownloadsPage', () => {
     expect(alert.textContent).toBe('The download already finished.');
   });
 
+  it('finds a download by words of its title or site, in every section', async () => {
+    const items = Array.from({ length: 8 }, (_, n) => download({ id: `${n}`, title: `Song ${n}` }));
+    items.push(download({ id: 'f', status: 'failed', title: 'Lake walk', site: 'vimeo.com', error: 'No.' }));
+    serve({ 'GET /api/downloads': { body: items } });
+    const page = await render(<DownloadsPage />);
+    await settle();
+    const field = () => document.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(field(), 'nine are all in view').toBeNull();
+
+    serve({ 'GET /api/downloads': { body: [...items, download({ id: 'l', title: 'Lake swim' })] } });
+    await page.rerender(<DownloadsPage key="again" />);
+    await settle();
+    const titles = () => [...document.querySelectorAll('.list-group-item .dl-title')].map((title) => title.textContent);
+    type(field()!, 'LAKE');
+    expect(titles()).toEqual(['Lake walk', 'Lake swim']);
+    type(field()!, 'lake vimeo');
+    expect(titles()).toEqual(['Lake walk']);
+    type(field()!, 'mountain');
+    expect(titles()).toEqual([]);
+    expect(document.querySelector('[role="status"]')!.textContent).toContain('mountain');
+  });
+
   it('gives each state of the queue its own buttons, in queue order', async () => {
     serve({
       'GET /api/downloads': {
@@ -153,6 +175,29 @@ describe('DownloadsPage', () => {
       await open({ stopped: 'files' });
       expect(buttons()).toEqual(['Delete from the server']);
     });
+  });
+
+  it.each([
+    ['a paused torrent', { status: 'paused', torrent: torrent() }],
+    ['a failed torrent', { status: 'failed', error: 'No space left', torrent: torrent() }],
+    ['a queued link', { status: 'queued' }],
+    ['a finished link', { status: 'done' }]
+  ] as const)('removes %s only after a yes', async (_, patch) => {
+    const fetch = serve({ 'GET /api/downloads': { body: [download({ id: 'r', title: 'Spring', ...patch })] }, 'GET /api/torrents': { body: torrents() } });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    const { host } = await render(<DownloadsPage />);
+    const bin = () => host.querySelector<HTMLButtonElement>('[aria-label="Remove"], [aria-label="Delete from the server"]') ?? button('Remove');
+    await settle();
+    act(() => bin().click());
+    await settle();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Spring'));
+    const deleted = () => fetch.mock.calls.some(([, init]) => init?.method === 'DELETE');
+    expect(deleted()).toBe(false);
+    confirm.mockReturnValue(true);
+    act(() => bin().click());
+    await settle();
+    expect(deleted()).toBe(true);
   });
 
   it('retries through a VPN set up meanwhile, storing no consent', async () => {

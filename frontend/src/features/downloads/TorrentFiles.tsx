@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Draft } from '../../lib/api';
 import { bytes } from '../../lib/format';
 import { t } from '../../lib/i18n';
+import { ChoiceList } from './ChoiceList';
 import { asksFirst, fileKind, type FileKind } from './model';
 import { useTorrents } from './useTorrents';
 
@@ -34,12 +35,6 @@ export function TorrentFiles({ draft, consented, onAdded, onCancel }: { draft: D
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
-  const all = chosen.size === draft.files.length;
-  const toggle = (index: number) => {
-    const next = new Set(chosen);
-    if (!next.delete(index)) next.add(index);
-    setChosen(next);
-  };
   const size = bytes(draft.files.reduce((sum, file) => sum + (chosen.has(file.index) ? file.size : 0), 0));
   const error = add.error ?? torrents.error;
 
@@ -53,39 +48,12 @@ export function TorrentFiles({ draft, consented, onAdded, onCancel }: { draft: D
       <h2 id="add-title" ref={heading} tabIndex={-1} className="appearance-group-title dl-sheet-title" style={{ outline: 'none' }}>
         {draft.name} · {t('torrent.label')}
       </h2>
-      <ul className="list-group-segmented dl-file-choice">
-        {draft.files.length > 1 && (
-          <li className="list-group-item">
-            <label className="dl-row">
-              <span className="dl-text dl-title">{t('torrent.allFiles')}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                className="form-check-input"
-                checked={all}
-                onChange={() => setChosen(new Set(all ? [] : draft.files.map((file) => file.index)))}
-              />
-            </label>
-          </li>
-        )}
-        {draft.files.map((file) => {
-          const Icon = ICONS[fileKind(file.path)];
-          return (
-            <li key={file.index} className="list-group-item">
-              <label className="dl-row dl-wrap">
-                <span className="dl-thumb">
-                  <Icon aria-hidden />
-                </span>
-                <span className="dl-text">
-                  <span className="dl-title block">{file.path}</span>
-                  <span className="dl-detail block">{bytes(file.size)}</span>
-                </span>
-                <input type="checkbox" role="switch" className="form-check-input" checked={chosen.has(file.index)} onChange={() => toggle(file.index)} />
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+      <ChoiceList
+        options={draft.files.map((file) => ({ id: file.index, Icon: ICONS[fileKind(file.path)], title: file.path, detail: bytes(file.size) }))}
+        all="torrent.allFiles"
+        chosen={chosen}
+        onChange={setChosen}
+      />
       {warn && <VpnWarning />}
       {torrents.data?.vpn === 'off' && (
         <p className="dl-note" style={{ marginTop: '0.875rem' }}>

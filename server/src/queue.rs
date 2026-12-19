@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::choices::{Choices, Media};
+use crate::choices::{Choices, Media, Tags};
 use crate::db::{self, Download, File};
 use crate::engine::{self, Failure};
 use crate::routing::Engine;
@@ -42,8 +42,8 @@ pub struct Config {
     pub gallery_dl: PathBuf,
     /// The Python that has pip, which installs updates of the two programs.
     pub python: PathBuf,
-    /// Downloads that run at the same time.
-    pub parallel: usize,
+    /// Downloads that run at the same time, until Settings says otherwise.
+    pub parallel: u32,
     /// The network interface of the VPN, which torrents then never leave.
     pub vpn_interface: Option<String>,
     /// Where other people's torrent programs connect.
@@ -81,6 +81,26 @@ impl Config {
         match engine {
             Engine::YtDlp => &self.yt_dlp,
             Engine::GalleryDl => &self.gallery_dl,
+        }
+    }
+}
+
+/// The cookies one program reads, deleted when this value goes away.
+pub struct CookieFile(PathBuf);
+
+impl CookieFile {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for CookieFile {
+    fn drop(&mut self) {
+        match std::fs::remove_file(&self.0) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                tracing::error!(%error, "[developer] Could not delete a cookie file");
+            }
+            _ => {}
         }
     }
 }
@@ -145,18 +165,28 @@ impl Queue {
         }
     }
 
-    /// Marks the oldest queued download running and registers its run under
-    /// one database lock, so a remove or a pause cannot slip in between. A
-    /// download whose previous run is still stopping waits for it.
+    /// How many links download at once.
+    pub fn parallel(&self, conn: &Connection) -> rusqlite::Result<u32> {
+        Ok(db::parallel(conn)?.unwrap_or(self.config.parallel))
+    }
+
+    /// Marks the oldest queued download running, if there is room, and
+    /// registers its run under one database lock, so a remove or a pause
+    /// cannot slip in between. A download whose previous run is still stopping
+    /// waits for it.
     fn start_next(
         &self,
         shutdown: &CancellationToken,
     ) -> rusqlite::Result<Option<(Download, CancellationToken)>> {
         let conn = self.db();
+        let parallel = self.parallel(&conn)?;
+        let mut running = self.running();
+        if running.len() >= parallel as usize {
+            return Ok(None);
+        }
         let Some(item) = db::next_queued(&conn)? else {
             return Ok(None);
         };
-        let mut running = self.running();
         if running.contains_key(&item.id) {
             return Ok(None);
         }
@@ -171,7 +201,7 @@ impl Queue {
     pub async fn run(self, shutdown: CancellationToken) {
         let mut runs = JoinSet::new();
         loop {
-            while self.running().len() < self.config.parallel {
+            loop {
                 match self.start_next(&shutdown) {
                     Ok(Some((item, token))) => {
                         let queue = self.clone();
@@ -242,14 +272,34 @@ impl Queue {
         tokio::fs::create_dir_all(&work).await.map_err(internal)?;
         let mut engine = Engine::parse(&item.engine).unwrap_or(Engine::YtDlp);
         let mut choices = item.choices;
+        let mut tags = Tags::All;
         loop {
-            match self.run_engine(item, engine, &choices, &work, token).await {
+            match self
+                .run_engine(item, engine, &choices, tags, &work, token)
+                .await
+            {
                 Err((Failure::Unsupported, _))
                     if engine == Engine::YtDlp && !token.is_cancelled() =>
                 {
                     engine = Engine::GalleryDl;
                     db::set_engine(&self.db(), &item.id, engine.as_str())
                         .map_err(|e| (Failure::Other, e.to_string()))?;
+                }
+                // yt-dlp says the same for a full disk and for a file that
+                // does not fit the chosen format.
+                #[cfg(unix)]
+                Err((Failure::Format, _)) if disk_is_full(&work) => {
+                    return Err((Failure::Other, "The disk of the server is full.".into()));
+                }
+                // The next run goes on from the file this one left.
+                Err((Failure::Format, _))
+                    if engine == Engine::YtDlp && tags != Tags::None && !token.is_cancelled() =>
+                {
+                    tags = match tags {
+                        Tags::All => Tags::NoCover,
+                        Tags::NoCover | Tags::None => Tags::None,
+                    };
+                    tracing::info!(site = %item.site, ?tags, "[developer] A download could not hold its tags, trying with fewer");
                 }
                 // A broken subtitle must not cost the video, whose file is
                 // still there for a run without subtitles.
@@ -260,12 +310,6 @@ impl Queue {
                 {
                     tracing::info!(site = %item.site, "[developer] A download with subtitles failed, trying without them");
                     choices.subtitles = false;
-                }
-                // yt-dlp says the same for a full disk and for a file that
-                // does not fit the chosen format.
-                #[cfg(unix)]
-                Err((Failure::Format, _)) if disk_is_full(&work) => {
-                    return Err((Failure::Other, "The disk of the server is full.".into()));
                 }
                 Err(failure) => return Err(failure),
                 Ok(()) if token.is_cancelled() => return Ok(()),
@@ -304,10 +348,11 @@ impl Queue {
         item: &Download,
         engine: Engine,
         choices: &Choices,
+        tags: Tags,
         work: &Path,
         token: &CancellationToken,
     ) -> Result<(), (Failure, String)> {
-        let cookie = self.write_cookie(item).await.map_err(|e| {
+        let cookie = self.write_cookie(&item.id).await.map_err(|e| {
             (
                 Failure::Other,
                 format!("one-dl could not use the cookie: {e}"),
@@ -318,32 +363,29 @@ impl Queue {
                 tracing::warn!(%error, "[developer] Could not save the kind of a download");
             }
         }
-        let args = engine::args(engine, &item.url, choices, work, cookie.as_deref());
-        let result = self.spawn(item, engine, &args, token).await;
-        if let Some(path) = cookie {
-            if let Err(error) = tokio::fs::remove_file(&path).await {
-                tracing::error!(%error, "[developer] Could not delete a cookie file");
-            }
-        }
-        result
+        let file = cookie.as_ref().map(CookieFile::path);
+        let args = engine::args(engine, &item.url, choices, tags, work, file);
+        self.spawn(item, engine, &args, token).await
     }
 
     /// Writes the stored cookies to a file only the server user can read.
-    /// The caller deletes it when the program ends.
-    async fn write_cookie(&self, item: &Download) -> std::io::Result<Option<PathBuf>> {
+    /// The caller keeps it until the program ends.
+    pub async fn write_cookie(&self, id: &str) -> std::io::Result<Option<CookieFile>> {
         let stored = db::all_cookies(&self.db()).map_err(std::io::Error::other)?;
         let Some(lines) = stored else {
             return Ok(None);
         };
         let text = engine::cookie_file(&lines);
-        let path = self.config.cookie_path(&item.id);
+        let cookie = CookieFile(self.config.cookie_path(id));
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         options.mode(0o600);
-        let mut file = options.open(&path).await?;
+        let mut file = options.open(cookie.path()).await?;
         tokio::io::AsyncWriteExt::write_all(&mut file, text.as_bytes()).await?;
-        Ok(Some(path))
+        // Without it the program could start before the last bytes are there.
+        tokio::io::AsyncWriteExt::flush(&mut file).await?;
+        Ok(Some(cookie))
     }
 
     async fn spawn(
@@ -585,13 +627,19 @@ fn list_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// yt-dlp's unfinished pieces, left when a merge or a resume fails.
+/// yt-dlp's unfinished pieces, left when a merge, a conversion or a resume
+/// fails. Every name it saves ends with the id in brackets.
 fn is_partial(path: &Path) -> bool {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-Frag")
+    name.ends_with(".part")
+        || name.ends_with(".ytdl")
+        || name.contains(".part-Frag")
+        || name.contains("].temp.")
+        // The chapters, on their way into the file.
+        || name.ends_with("].meta")
 }
 
 /// `dir/name`, or `dir/name (2).ext` and up when that name is taken: a file
@@ -664,6 +712,16 @@ case "$url" in
   *login*) echo "ERROR: [Reddit] 1: Account authentication is required." >&2; exit 1 ;;
   *image*) echo "ERROR: Unsupported URL: $url" >&2; exit 1 ;;
   *slow*) touch "$dir/Slow.mp4.part"; sleep 30 & echo $! > "$dir/child"; echo $$ > "$dir/pid"; wait; exit 0 ;;
+  *playlist*)
+    echo '{"title":"'"$(sed -n 2p "$cookies")"'","entries":[{"url":"https://ex.ample/1"}]}'; exit 0 ;;
+  *channel*)
+    echo '{"entries":[{"entries":[{"url":"https://ex.ample/1"}]}]}'; echo "ERROR: no tab" >&2; exit 1 ;;
+  *cover*)
+    echo "$all" | grep -o -e --embed-metadata -e --embed-thumbnail -e --embed-subs >> "$dir/Tags.txt"; echo . >> "$dir/Tags.txt"
+    case "$all" in
+      *--embed-thumbnail*) echo "ERROR: Supported filetypes for thumbnail embedding are: mp3" >&2; exit 1 ;;
+      *--embed-metadata*) case "$url" in *nothing*) touch "$dir/x [1].temp.mp4" "$dir/x [1].meta"; echo "ERROR: Postprocessing: Conversion failed!" >&2; exit 1 ;; esac ;;
+    esac ;;
   *choices*) echo "$all" > "$dir/Arguments.txt" ;;
   *unfit*) echo "ERROR: Postprocessing: Conversion failed!" >&2; exit 1 ;;
   *subtitles*)
@@ -828,6 +886,59 @@ echo two > "$2/2.jpg"; echo "$2/2.jpg"
         let arguments =
             std::fs::read_to_string(root.path().join("downloads/Arguments.txt")).expect("file");
         assert!(arguments.contains("--extract-audio"), "{arguments}");
+        shutdown.cancel();
+        runner.await.expect("runner");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_hold_its_tags_is_saved_with_fewer() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        let subtitles = Choices {
+            subtitles: true,
+            ..Default::default()
+        };
+        for id in ["cover", "cover-nothing"] {
+            add(&queue, id, &format!("https://ex.ample/{id}"));
+            crate::choices::set(&queue.db(), id, &subtitles).expect("choices");
+        }
+        // One at a time, so the two files have known names.
+        db::set_parallel(&queue.db(), 1).expect("parallel");
+        let shutdown = CancellationToken::new();
+        let runner = tokio::spawn(queue.clone().run(shutdown.clone()));
+        wait_for(&queue, "cover", "done").await;
+        let nothing = wait_for(&queue, "cover-nothing", "done").await;
+        let names: Vec<_> = nothing.files.iter().map(|file| &file.path).collect();
+        assert_eq!(names, ["Lake [1] (2).mp4", "Tags (2).txt"]);
+        let runs = |name: &str| {
+            let text = std::fs::read_to_string(root.path().join("downloads").join(name));
+            text.expect("tags").replace('\n', " ")
+        };
+        let first =
+            "--embed-subs --embed-metadata --embed-thumbnail . --embed-subs --embed-metadata . ";
+        assert_eq!(runs("Tags.txt"), first);
+        assert_eq!(runs("Tags (2).txt"), format!("{first}--embed-subs . "));
+        shutdown.cancel();
+        runner.await.expect("runner");
+    }
+
+    #[tokio::test]
+    async fn settings_change_how_many_run_at_once() {
+        let root = tempfile::tempdir().expect("dir");
+        let queue = fake_queue(root.path());
+        for id in ["a", "b", "c"] {
+            add(&queue, id, "https://example.com/slow");
+        }
+        db::set_parallel(&queue.db(), 1).expect("parallel");
+        let shutdown = CancellationToken::new();
+        let runner = tokio::spawn(queue.clone().run(shutdown.clone()));
+        wait_for(&queue, "a", "running").await;
+        assert_eq!(queue.running().len(), 1);
+        db::set_parallel(&queue.db(), 2).expect("parallel");
+        queue.wake();
+        wait_for(&queue, "b", "running").await;
+        let waiting = db::get(&queue.db(), "c").expect("get").expect("row");
+        assert_eq!(waiting.status, "queued");
         shutdown.cancel();
         runner.await.expect("runner");
     }
