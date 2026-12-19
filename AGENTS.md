@@ -1,4 +1,4 @@
-version: 3
+version: 4
 - always update version (+1) when editing this file
 
 # Agent instructions
@@ -38,6 +38,9 @@ flagged or rejected with a reference to the rule it breaks.
 - Prefer an existing spacing token over ad-hoc values or `calc(...)`.
   Use component-specific values when the layout cannot be expressed
   correctly with an existing token.
+- The interface copies GoonCave's components (ADR 0006). When you port one,
+  port its rules for every breakpoint, and ask the owner before making it
+  differ.
 - Reuse a shared utility class when its semantics match. Do not reuse
   a selector only because its current visual output looks similar.
 - When the project supports dark mode, new colors must adapt to every
