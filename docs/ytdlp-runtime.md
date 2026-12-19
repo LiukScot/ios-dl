@@ -83,6 +83,10 @@ add those seconds to each one:
 - Any other link downloads as one entry. A playlist of a site the page does not
   know becomes one entry with many files.
 
+Some YouTube Music links put `VL` before the playlist's id (`list=VLPL…`).
+yt-dlp adds that prefix by itself and YouTube refuses it twice, so
+`routing::parse_link` removes it from every link.
+
 Each picked video is a download of its own, with the title from the list until
 yt-dlp says the real one. Links pasted together are added in one transaction:
 all, or none when one is not a web link. The page refuses a playlist or a
