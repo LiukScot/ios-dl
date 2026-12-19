@@ -8,10 +8,11 @@ use serde::Serialize;
 use crate::choices::Choices;
 use crate::torrents::store::{self, Torrent};
 
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/0001_downloads.sql"),
     include_str!("../migrations/0002_torrents.sql"),
     include_str!("../migrations/0003_choices.sql"),
+    include_str!("../migrations/0004_settings.sql"),
 ];
 
 pub fn now() -> i64 {
