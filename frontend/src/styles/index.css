@@ -147,6 +147,9 @@
     border: 1px solid hsl(var(--muted));
     background: hsl(var(--muted));
   }
+  .btn-danger {
+    @apply border border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90;
+  }
   /* Danger, tonal: a faint fill of its colour, a stronger one on hover. */
   .btn-outline-danger {
     @apply text-destructive;
@@ -734,6 +737,78 @@
   animation: 200ms cubic-bezier(0.3, 0, 1, 1) both dl-sheet-out;
 }
 
+/* A yes or no question, GoonCave's confirm dialog: centred over everything. A
+   browser without `allow-discrete` shows and hides it at once. */
+.dl-confirm {
+  width: 32rem;
+  max-width: calc(100% - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: 1.75rem;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: scale(0.95);
+  transition: 200ms ease allow-discrete;
+  transition-property: opacity, transform, display, overlay;
+}
+
+.dl-confirm::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: inherit;
+}
+
+.dl-confirm[open],
+.dl-confirm[open]::backdrop {
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .dl-confirm[open] {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
+  .dl-confirm[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.dl-confirm-body {
+  padding: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.dl-confirm-body > h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dl-confirm-body > p {
+  margin-top: 0.5rem;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.875rem;
+}
+
+.dl-confirm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+@media (min-width: 640px) {
+  .dl-confirm-actions {
+    flex-direction: row-reverse;
+  }
+}
+
 /* A page the navbar opens rises into place (GoonCave's vt-rise, shorter). */
 .dl-page-in {
   animation: 300ms cubic-bezier(0.2, 0, 0, 1) both dl-page-rise;
@@ -771,7 +846,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dl-nav-pill {
+  .dl-nav-pill,
+  .dl-confirm {
     transition: none;
   }
 

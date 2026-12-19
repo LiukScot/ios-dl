@@ -9,7 +9,7 @@ async function reloadIfOld() {
   if (!response.ok) return;
   const latest = source(new DOMParser().parseFromString(await response.text(), 'text/html'));
   // A reload would lose what is being typed or chosen; the next return checks again.
-  const busy = document.querySelector('[role="dialog"]') ?? document.activeElement?.matches('input, textarea');
+  const busy = document.querySelector('[role="dialog"], dialog[open]') ?? document.activeElement?.matches('input, textarea');
   if (latest && latest !== source(document) && !busy) window.location.reload();
 }
 

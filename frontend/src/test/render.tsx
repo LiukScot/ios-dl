@@ -3,6 +3,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, vi } from 'vitest';
 
+import { ConfirmProvider } from '../lib/confirm';
+
 // reason: React reads this global to run act() without warnings; the DOM types do not declare it.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,7 +24,11 @@ export async function render(ui: ReactNode) {
   document.body.append(host);
   const root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrap = (node: ReactNode) => <QueryClientProvider client={client}>{node}</QueryClientProvider>;
+  const wrap = (node: ReactNode) => (
+    <QueryClientProvider client={client}>
+      <ConfirmProvider>{node}</ConfirmProvider>
+    </QueryClientProvider>
+  );
   await act(async () => root.render(wrap(ui)));
   mounted.push(() => {
     act(() => root.unmount());
@@ -61,6 +67,16 @@ export function type(field: HTMLInputElement | HTMLTextAreaElement, text: string
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+/** The open question, as title and text. */
+export const question = () => document.querySelector('dialog[open]')?.querySelector('h2, p')?.parentElement?.textContent ?? null;
+
+/** Answers the open question with its first button, which says yes, or the second. */
+export async function answer(yes: boolean) {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('dialog[open] button');
+  act(() => buttons[yes ? 0 : 1]!.click());
+  await settle();
 }
 
 /** The button whose text contains `text`. */

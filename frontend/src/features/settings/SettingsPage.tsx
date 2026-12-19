@@ -3,6 +3,7 @@ import { Cookie, Trash2, Upload } from 'lucide-react';
 import { useRef, useState, type ChangeEvent } from 'react';
 
 import { api } from '../../lib/api';
+import { useConfirm } from '../../lib/confirm';
 import { date } from '../../lib/format';
 import { t, tCount } from '../../lib/i18n';
 import { findSites, lastUpdate } from './cookies';
@@ -19,6 +20,7 @@ const SHOWN = 10;
  *  download needs, when the user came from its Add the cookie button. */
 export function SettingsPage({ site }: { site: string | null }) {
   const client = useQueryClient();
+  const confirm = useConfirm();
   const picker = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(site ?? '');
   const cookies = useQuery({ queryKey: COOKIES_KEY, queryFn: api.cookies });
@@ -26,6 +28,11 @@ export function SettingsPage({ site }: { site: string | null }) {
   const upload = useMutation({ mutationFn: (file: File) => file.text().then(api.importCookies), onSettled: refresh });
   const remove = useMutation({ mutationFn: api.deleteCookie, onSettled: refresh });
   const clear = useMutation({ mutationFn: api.deleteAllCookies, onSettled: refresh });
+
+  const deleteAll = async () => {
+    const question = { title: t('confirm.deleteCookies'), text: t('confirm.deleteCookiesText'), action: t('cookies.deleteAll'), destructive: true };
+    if (await confirm(question)) clear.mutate();
+  };
 
   const choose = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -116,12 +123,7 @@ export function SettingsPage({ site }: { site: string | null }) {
               {t('cookies.upload')}
             </button>
             {updated !== null && (
-              <button
-                type="button"
-                className="btn btn-outline-danger"
-                disabled={clear.isPending}
-                onClick={() => window.confirm(t('confirm.deleteCookies')) && clear.mutate()}
-              >
+              <button type="button" className="btn btn-outline-danger" disabled={clear.isPending} onClick={deleteAll}>
                 <Trash2 size={18} aria-hidden />
                 {t('cookies.deleteAll')}
               </button>

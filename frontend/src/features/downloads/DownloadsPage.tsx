@@ -19,10 +19,11 @@ import {
 import { useState, type ReactNode } from 'react';
 
 import { api, fileUrl, thumbnailUrl, type Download, type SeedingChange } from '../../lib/api';
+import { useConfirm } from '../../lib/confirm';
 import { speed } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { navigate } from '../../lib/navigation';
-import { detail, group, percent, removalQuestion, search, title, vpnRule } from './model';
+import { detail, group, percent, removalQuestion, search, title, vpnQuestion, vpnRule } from './model';
 import { SeedingDetails } from './SeedingDetails';
 import { useAsksFirst, useTorrents } from './useTorrents';
 
@@ -59,6 +60,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 function useActions() {
+  const confirm = useConfirm();
   const client = useQueryClient();
   const refresh = () => client.invalidateQueries({ queryKey: DOWNLOADS_KEY });
   const pause = useMutation({ mutationFn: api.pause, onSettled: refresh });
@@ -73,8 +75,12 @@ function useActions() {
   return {
     pause: pause.mutate,
     resume: resume.mutate,
-    remove: (item: Download) => window.confirm(removalQuestion(item)) && remove.mutate(item.id),
-    resumeWithoutVpn: resumeWithoutVpn.mutate,
+    remove: async (item: Download) => {
+      if (await confirm(removalQuestion(item))) remove.mutate(item.id);
+    },
+    resumeWithoutVpn: async (id: string) => {
+      if (await confirm(vpnQuestion(t('torrent.retryWithoutVpn')))) resumeWithoutVpn.mutate(id);
+    },
     changeSeeding: (id: string, change: SeedingChange) => seeding.mutate({ id, change }),
     error
   };
@@ -119,11 +125,7 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
           </button>
         )}
         {item.error_kind === 'vpn' && asks ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => window.confirm(`${t('torrent.warning.title')} ${t('torrent.warning.text')}`) && actions.resumeWithoutVpn(item.id)}
-          >
+          <button type="button" className="btn btn-primary" onClick={() => actions.resumeWithoutVpn(item.id)}>
             {t('torrent.retryWithoutVpn')}
           </button>
         ) : (

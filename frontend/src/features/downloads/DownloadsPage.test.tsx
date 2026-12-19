@@ -2,7 +2,7 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { download, torrent, torrents } from '../../test/download';
-import { button, render, serve, settle, type } from '../../test/render';
+import { answer, button, question, render, serve, settle, type } from '../../test/render';
 import { DownloadsPage } from './DownloadsPage';
 
 describe('DownloadsPage', () => {
@@ -145,29 +145,23 @@ describe('DownloadsPage', () => {
 
     it('says that deleting it ends the seeding, and deletes only after a yes', async () => {
       await open();
-      const confirm = vi.fn(() => false);
-      vi.stubGlobal('confirm', confirm);
       act(() => button('Delete from the server').click());
-      await settle();
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('It also stops seeding.'));
+      expect(question()).toContain('It also stops seeding.');
+      await answer(false);
       const deleted = () => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE');
       expect(deleted()).toBe(false);
-      confirm.mockReturnValue(true);
       act(() => button('Delete from the server').click());
-      await settle();
+      await answer(true);
       expect(deleted()).toBe(true);
     });
 
     it('asks before seeding without a VPN', async () => {
       const changes = await open({ stopped: 'vpn' });
-      const confirm = vi.fn(() => false);
-      vi.stubGlobal('confirm', confirm);
       act(() => button('Seed without VPN').click());
-      await settle();
+      await answer(false);
       expect(changes()).toEqual([]);
-      confirm.mockReturnValue(true);
       act(() => button('Seed without VPN').click());
-      await settle();
+      await answer(true);
       expect(changes()).toEqual([{ active: true, without_vpn: true }]);
     });
 
@@ -184,19 +178,16 @@ describe('DownloadsPage', () => {
     ['a finished link', { status: 'done' }]
   ] as const)('removes %s only after a yes', async (_, patch) => {
     const fetch = serve({ 'GET /api/downloads': { body: [download({ id: 'r', title: 'Spring', ...patch })] }, 'GET /api/torrents': { body: torrents() } });
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     const { host } = await render(<DownloadsPage />);
     const bin = () => host.querySelector<HTMLButtonElement>('[aria-label="Remove"], [aria-label="Delete from the server"]') ?? button('Remove');
     await settle();
     act(() => bin().click());
-    await settle();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Spring'));
+    expect(question()).toContain('Spring');
+    await answer(false);
     const deleted = () => fetch.mock.calls.some(([, init]) => init?.method === 'DELETE');
     expect(deleted()).toBe(false);
-    confirm.mockReturnValue(true);
     act(() => bin().click());
-    await settle();
+    await answer(true);
     expect(deleted()).toBe(true);
   });
 
@@ -213,11 +204,10 @@ describe('DownloadsPage', () => {
   it('retries a torrent that has no VPN only with the consent', async () => {
     const item = download({ id: 'v', status: 'failed', error_kind: 'vpn', error: 'No VPN is set up.', torrent: torrent() });
     const fetch = serve({ 'GET /api/downloads': { body: [item] }, 'POST /api/downloads/v/resume?without_vpn=true': { body: item } });
-    vi.stubGlobal('confirm', () => true);
     await render(<DownloadsPage />);
     await settle();
     act(() => button('Download without VPN').click());
-    await settle();
+    await answer(true);
     expect(fetch).toHaveBeenCalledWith('/api/downloads/v/resume?without_vpn=true', expect.objectContaining({ method: 'POST' }));
   });
 });
