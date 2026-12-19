@@ -15,7 +15,7 @@ RUN cargo build --release --locked
 
 FROM denoland/deno:bin-2.9.9 AS deno
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg tini \
  && rm -rf /var/lib/apt/lists/*
