@@ -45,6 +45,14 @@ describe('Viewer', () => {
     expect(document.querySelector('.viewer-title')!.textContent).toBe('2 of 3');
   });
 
+  it('moves one file for a key, without the browser scrolling too', async () => {
+    await open(item('a.jpg', 'b.jpg', 'c.jpg'));
+    const event = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    act(() => strip().dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.querySelector('.viewer-title')!.textContent).toBe('2 of 3');
+  });
+
   it('hears the keys after the focused button goes away', async () => {
     await open(item('a.jpg', 'b.jpg'));
     act(() => labelled('Next')!.click());
@@ -76,124 +84,42 @@ describe('Viewer', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  describe('the player', () => {
-    const player = async () => {
-      await open(item('a.mp4'));
-      const video = document.querySelector('video')!;
-      Object.defineProperty(video, 'duration', { value: 100, configurable: true });
-      act(() => video.dispatchEvent(new Event('durationchange')));
-      video.getBoundingClientRect = () => ({ left: 0, width: 300 }) as DOMRect;
-      return video;
-    };
-
-    it('plays and pauses with the button and the space bar', async () => {
-      const video = await player();
-      let paused = true;
-      Object.defineProperty(video, 'paused', { get: () => paused });
-      video.play = vi.fn(async () => {
-        paused = false;
-        video.dispatchEvent(new Event('play'));
-      });
-      video.pause = vi.fn(() => {
-        paused = true;
-        video.dispatchEvent(new Event('pause'));
-      });
-      act(() => labelled('Play')!.click());
-      expect(labelled('Pause')).not.toBeNull();
-      key(strip(), ' ');
-      expect(video.pause).toHaveBeenCalledOnce();
-      expect(labelled('Play')).not.toBeNull();
-    });
-
-    it('skips ten seconds with a double click on a side, not in the middle', async () => {
-      const video = await player();
-      video.currentTime = 50;
-      const twice = (clientX: number) => act(() => video.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX })));
-      twice(150);
-      expect(video.currentTime).toBe(50);
-      twice(280);
-      expect(video.currentTime).toBe(60);
-      twice(10);
-      twice(10);
-      expect(video.currentTime).toBe(40);
-      video.currentTime = 95;
-      twice(280);
-      expect(video.currentTime).toBe(100);
-    });
-
-    it('skips with two quick taps', async () => {
-      const video = await player();
-      const touch = (type: string) => {
-        const event = new Event(type, { bubbles: true });
-        const at = [{ clientX: 290, clientY: 10 }];
-        Object.assign(event, { touches: type === 'touchstart' ? at : [], changedTouches: at });
-        act(() => video.dispatchEvent(event));
-      };
-      for (const type of ['touchstart', 'touchend', 'touchstart', 'touchend']) touch(type);
-      expect(video.currentTime).toBe(10);
-    });
-
-    it('brings the sound back from a level of zero', async () => {
-      const video = await player();
-      act(() => {
-        video.volume = 0;
-        video.dispatchEvent(new Event('volumechange'));
-      });
-      act(() => labelled('Unmute')!.click());
-      expect([video.muted, video.volume]).toEqual([false, 1]);
-    });
+  it("gives a video the browser's controls, and leaves it its keys", async () => {
+    await open(item('a.mp4', 'b.jpg'));
+    const video = document.querySelector('video')!;
+    expect(video.controls).toBe(true);
+    key(video, 'ArrowRight');
+    expect(document.querySelector('.viewer-title')!.textContent).toBe('1 of 2');
   });
 
-  describe('the controls', () => {
+  describe('the buttons', () => {
     const frame = () => document.querySelector('.viewer-frame')!;
     const pointer = (type: string, target: Element, at = 0) =>
       act(() => target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: at, clientY: 0 })));
     const shown = () => frame().classList.contains('is-overlay-active');
 
-    it('hide on a tap on the picture, not on a swipe or a double tap', async () => {
-      vi.useFakeTimers();
+    it('hide and come back on a tap on the picture, not on a swipe', async () => {
       await open(item('a.jpg', 'b.jpg'));
       const picture = document.querySelector('img')!;
       pointer('pointerdown', picture);
       pointer('pointerup', picture, 60);
-      act(() => vi.advanceTimersByTime(400));
       expect(shown()).toBe(true);
-      for (const type of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) pointer(type, picture);
-      act(() => vi.advanceTimersByTime(400));
-      expect(shown()).toBe(true);
-      pointer('pointerdown', picture);
-      pointer('pointerup', picture);
-      act(() => vi.advanceTimersByTime(400));
-      expect(shown()).toBe(false);
-      expect(frame().classList.contains('is-overlay-dismissed')).toBe(true);
-      vi.useRealTimers();
+      for (const after of [false, true]) {
+        pointer('pointerdown', picture);
+        pointer('pointerup', picture);
+        expect(shown()).toBe(after);
+      }
     });
 
-    it('go away when a press starts the video, and stay for a key', async () => {
+    it('come back when the mouse moves, and stay while it holds one of them', async () => {
       vi.useFakeTimers();
-      await open(item('a.mp4'));
-      const play = labelled('Play')!;
-      document.querySelector('video')!.play = async () => {};
-      const press = (detail: number) => {
-        pointer('pointerdown', play);
-        pointer('pointerup', play);
-        act(() => play.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })));
-        act(() => vi.advanceTimersByTime(1));
-      };
-      press(0);
-      expect(shown()).toBe(true);
-      press(1);
-      expect(shown()).toBe(false);
-      act(() => frame().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'mouse' })));
-      expect(shown()).toBe(true);
-      vi.useRealTimers();
-    });
-
-    it('stay while the mouse holds one of them', async () => {
-      vi.useFakeTimers();
-      await open(item('a.mp4'));
+      await open(item('a.jpg'));
       const mouse = (type: string) =>
-        act(() => labelled('Position')!.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse' })));
+        act(() => labelled('Close')!.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse' })));
+      act(() => vi.advanceTimersByTime(4000));
+      expect(shown()).toBe(false);
+      mouse('pointermove');
+      expect(shown()).toBe(true);
       mouse('pointerdown');
       act(() => vi.advanceTimersByTime(5000));
       expect(shown()).toBe(true);
@@ -203,13 +129,12 @@ describe('Viewer', () => {
       vi.useRealTimers();
     });
 
-    it('hide by themselves after four seconds, except over sound alone', async () => {
+    it('stay beside a player, also after a tap on it', async () => {
       vi.useFakeTimers();
-      await open(item('a.jpg'));
-      act(() => vi.advanceTimersByTime(4000));
-      expect(shown()).toBe(false);
-      document.body.replaceChildren();
-      await open(item('a.mp3'));
+      await open(item('a.mp4'));
+      const video = document.querySelector('video')!;
+      pointer('pointerdown', video);
+      pointer('pointerup', video);
       act(() => vi.advanceTimersByTime(4000));
       expect(shown()).toBe(true);
       vi.useRealTimers();

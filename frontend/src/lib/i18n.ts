@@ -203,15 +203,7 @@ const en = {
   'viewer.previous': 'Previous',
   'viewer.next': 'Next',
   'viewer.position': '{position} of {count}',
-  'viewer.broken': 'This browser cannot open this file. Save it and open it with another app.',
-  'viewer.play': 'Play',
-  'viewer.pause': 'Pause',
-  'viewer.seek': 'Position',
-  'viewer.mute': 'Mute',
-  'viewer.unmute': 'Unmute',
-  'viewer.volume': 'Volume',
-  'viewer.fullscreen': 'Full screen',
-  'viewer.window': 'Leave full screen'
+  'viewer.broken': 'This browser cannot open this file. Save it and open it with another app.'
 } as const;
 
 export type Key = keyof typeof en;
@@ -421,15 +413,7 @@ const it: Record<Key, string> = {
   'viewer.previous': 'Precedente',
   'viewer.next': 'Successivo',
   'viewer.position': '{position} di {count}',
-  'viewer.broken': 'Questo browser non riesce ad aprire il file. Salvalo e aprilo con un’altra app.',
-  'viewer.play': 'Riproduci',
-  'viewer.pause': 'Pausa',
-  'viewer.seek': 'Posizione',
-  'viewer.mute': 'Disattiva audio',
-  'viewer.unmute': 'Attiva audio',
-  'viewer.volume': 'Volume',
-  'viewer.fullscreen': 'Schermo intero',
-  'viewer.window': 'Esci da schermo intero'
+  'viewer.broken': 'Questo browser non riesce ad aprire il file. Salvalo e aprilo con un’altra app.'
 };
 
 export const locale = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('it') ? 'it' : 'en';

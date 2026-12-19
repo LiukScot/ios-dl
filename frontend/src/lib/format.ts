@@ -39,15 +39,6 @@ export function duration(seconds: number): string {
   return `${hour} ${rest}`;
 }
 
-/** A position in a video: `4:05`, or `1:04:05` from one hour. */
-export function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  const two = (value: number) => String(value).padStart(2, '0');
-  const minutes = Math.floor(whole / 60) % 60;
-  const hours = Math.floor(whole / 3600);
-  return hours > 0 ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
-}
-
 /** Uploaded bytes per downloaded byte. */
 export function ratio(value: number): string {
   return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(value);
