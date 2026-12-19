@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import { navigate } from './lib/navigation';
@@ -16,6 +16,39 @@ describe('App', () => {
     expect(main().classList.contains('dl-page-in')).toBe(false);
     act(() => navigate('/settings'));
     expect(main().classList.contains('dl-page-in')).toBe(true);
+  });
+
+  it('opens a finished download from its picture', async () => {
+    serve({ 'GET /api/downloads': { body: [download({ id: 'v', status: 'done', title: 'Lake', files: [{ path: 'v.mp4', size: 1 }] })] } });
+    await render(<App />);
+    await settle();
+    act(() => document.querySelector<HTMLElement>('[aria-label="Open “Lake”"]')!.click());
+    expect(document.querySelector('dialog.viewer video')!.getAttribute('src')).toBe('/api/downloads/v/files/0?inline=true');
+    act(() => document.querySelector<HTMLElement>('[aria-label="Close"]')!.click());
+    expect(document.querySelector('dialog.viewer')).toBeNull();
+  });
+
+  it('leaves the viewer of a download that is no longer in the list', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    serve({ 'GET /api/downloads': { body: [download({ id: 'a', status: 'done', files: [{ path: 'lake.jpg', size: 1 }] })] } });
+    window.history.replaceState({ overlay: 'viewer', value: 'a' }, '');
+    const page = await render(<App />);
+    await settle();
+    expect(document.querySelector('dialog.viewer')).not.toBeNull();
+    expect(back).not.toHaveBeenCalled();
+    act(() => {
+      window.history.replaceState({ overlay: 'viewer', value: 'b' }, '');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await page.rerender(<App />);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('opens the add panel empty from the corner button', async () => {
+    serve({ 'GET /api/downloads': { body: [] } });
+    await render(<App />);
+    act(() => document.querySelector<HTMLElement>('[aria-label="Add a link or torrent"]')!.click());
+    expect(document.querySelector<HTMLTextAreaElement>('#add-url')!.value).toBe('');
   });
 
   it('opens the add panel with the link of a history entry', async () => {
