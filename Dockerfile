@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-trixie-slim AS web
+FROM node:25-trixie-slim AS web
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM rust:1.95-slim-trixie AS server
+FROM rust:1.99-slim-trixie AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY server/ server/
@@ -15,7 +15,7 @@ RUN cargo build --release --locked
 
 FROM denoland/deno:bin-2.9.9 AS deno
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg tini \
  && rm -rf /var/lib/apt/lists/*
