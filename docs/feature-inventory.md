@@ -137,6 +137,7 @@ How they work: [torrents.md](torrents.md).
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
 | GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up from the bottom edge and back, on a wide screen over the + button, and stays above the on-screen keyboard. All motion stops with Reduce Motion. | done |
+| New page after an update | — | After an update of one-dl the next load shows the new page: the browser asks the server each time whether it changed. | done |
 | Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). The server side is built. | partial |
 | Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | phase 2 |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | phase 2 |
