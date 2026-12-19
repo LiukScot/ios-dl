@@ -1,12 +1,13 @@
 import { Download, History, Plus, Settings } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 
 import { AddSheet } from './features/downloads/AddSheet';
 import { DownloadsPage, useDownloads } from './features/downloads/DownloadsPage';
 import { HistoryPage } from './features/history/HistoryPage';
 import { SettingsPage } from './features/settings/SettingsPage';
+import { Viewer, viewable } from './features/viewer/Viewer';
 import { t } from './lib/i18n';
-import { navigate, useLocation } from './lib/navigation';
+import { navigate, useLocation, useOverlay } from './lib/navigation';
 
 function NavLink({ path, current, label, text, children }: { path: string; current: boolean; label: string; text: string; children: React.ReactNode }) {
   const go = (event: MouseEvent) => {
@@ -23,9 +24,17 @@ function NavLink({ path, current, label, text, children }: { path: string; curre
 
 export function App() {
   const location = useLocation();
-  // The link the add panel opens with, or null while it is closed.
-  const [adding, setAdding] = useState<string | null>(null);
+  // Its value is the link the panel opens with.
+  const adding = useOverlay('add');
   const { data } = useDownloads();
+  // Here and not in its row, which a search or a reload can take away.
+  const { value: viewed, close: closeViewer } = useOverlay('viewer');
+  const viewing = data?.find((item) => item.id === viewed && viewable(item).length > 0);
+  // Removed on another device or by a cleanup.
+  const gone = viewed !== null && data !== undefined && !viewing;
+  useEffect(() => {
+    if (gone) closeViewer();
+  }, [gone, closeViewer]);
   const running = data?.filter((item) => item.status === 'running').length ?? 0;
   // The page the app opens on shows at once; a page the navbar opens rises into place.
   const page = location.pathname === '/settings' ? 'settings' : location.pathname === '/history' ? 'history' : 'downloads';
@@ -52,7 +61,7 @@ export function App() {
     <>
       <main key={page} className={`dl-main${page === 'settings' ? ' is-form' : ''}${moved ? ' dl-page-in' : ''}`}>
         {page === 'settings' && <SettingsPage site={location.searchParams.get('site')} />}
-        {page === 'history' && <HistoryPage onAgain={setAdding} />}
+        {page === 'history' && <HistoryPage onAgain={adding.open} />}
         {page === 'downloads' && <DownloadsPage />}
       </main>
       <nav ref={nav} className="dl-nav" aria-label={t('nav.label')}>
@@ -72,10 +81,11 @@ export function App() {
           <Settings aria-hidden />
         </NavLink>
       </nav>
-      <button type="button" className="search-lens" aria-label={t('downloads.add')} title={t('downloads.add')} onClick={() => setAdding('')}>
+      <button type="button" className="search-lens" aria-label={t('downloads.add')} title={t('downloads.add')} onClick={() => adding.open('')}>
         <Plus aria-hidden />
       </button>
-      {adding !== null && <AddSheet link={adding} onClose={() => setAdding(null)} />}
+      {viewing && <Viewer item={viewing} onClose={closeViewer} />}
+      {adding.value !== null && <AddSheet link={adding.value} onClose={adding.close} />}
     </>
   );
 }

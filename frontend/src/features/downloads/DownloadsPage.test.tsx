@@ -67,16 +67,6 @@ describe('DownloadsPage', () => {
     expect(links).toEqual(['/api/downloads/album/files/0', '/api/downloads/album/files/1']);
   });
 
-  it('opens a finished download from its picture', async () => {
-    serve({ 'GET /api/downloads': { body: [download({ id: 'v', status: 'done', title: 'Lake', files: [{ path: 'v.mp4', size: 1 }] })] } });
-    await render(<DownloadsPage />);
-    await settle();
-    act(() => document.querySelector<HTMLElement>('[aria-label="Open “Lake”"]')!.click());
-    expect(document.querySelector('dialog.viewer video')!.getAttribute('src')).toBe('/api/downloads/v/files/0?inline=true');
-    act(() => document.querySelector<HTMLElement>('[aria-label="Close"]')!.click());
-    expect(document.querySelector('dialog.viewer')).toBeNull();
-  });
-
   it('shows what the downloader wrote and copies it', async () => {
     const log = 'WARNING: [link] refused\nERROR: gone';
     serve({
