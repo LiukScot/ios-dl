@@ -12,6 +12,7 @@ let client: QueryClient;
 afterEach(() => {
   mounted.splice(0).forEach((unmount) => unmount());
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
 

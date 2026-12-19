@@ -1,4 +1,4 @@
-import type { Download, Torrent, Torrents } from '../lib/api';
+import type { Choices, Download, Torrent, Torrents } from '../lib/api';
 
 /** A download as the server sends it, queued with no progress; `patch` changes any field. */
 export const download = (patch: Partial<Download> = {}): Download => ({
@@ -20,6 +20,16 @@ export const download = (patch: Partial<Download> = {}): Download => ({
   finished_at: null,
   files: [],
   torrent: null,
+  ...patch
+});
+
+/** What the server proposes before the user has chosen anything. */
+export const choices = (patch: Partial<Choices> = {}): Choices => ({
+  media: 'video',
+  quality: 'best',
+  video_format: 'mp4',
+  audio_format: 'm4a',
+  subtitles: false,
   ...patch
 });
 

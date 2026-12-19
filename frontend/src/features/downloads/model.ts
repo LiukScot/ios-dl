@@ -1,4 +1,4 @@
-import type { Download, Torrent, Torrents } from '../../lib/api';
+import type { Choices, Download, Torrent, Torrents } from '../../lib/api';
 import { bytes, duration, percentage, ratio, speed, when } from '../../lib/format';
 import { t, tCount } from '../../lib/i18n';
 
@@ -80,6 +80,17 @@ export function vpnRule(torrents: Torrents): string {
   return t(asksFirst(torrents) ? 'vpn.ask' : 'vpn.skip');
 }
 
+/** The choices in one line. Those the other medium ignores are left out. */
+export function choicesLine(choices: Choices): string {
+  const parts = [t(`choices.media.${choices.media}`)];
+  if (choices.media === 'audio') parts.push(t(`choices.audio_format.${choices.audio_format}`));
+  else {
+    parts.push(t(`choices.quality.${choices.quality}`), t(`choices.video_format.${choices.video_format}`));
+    if (choices.subtitles) parts.push(t('choices.subtitles'));
+  }
+  return parts.join(' · ');
+}
+
 /** A number typed with a point or a comma. Empty is null: no limit.
  *  Anything else is undefined. */
 export function typedNumber(text: string): number | null | undefined {
@@ -125,7 +136,8 @@ export function detail(item: Download, now = new Date()): string {
       if (item.finished_at !== null) parts.push(when(item.finished_at, now));
       break;
     case 'failed':
-      return item.error_kind === 'login' ? t('error.login') : (item.error ?? '');
+      if (item.error_kind === 'login' || item.error_kind === 'format') return t(`error.${item.error_kind}`);
+      return item.error ?? '';
   }
   return parts.join(' · ');
 }

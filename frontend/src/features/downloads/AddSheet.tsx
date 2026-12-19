@@ -1,11 +1,15 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileUp } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type AnimationEvent, type DragEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties, type DragEvent, type FormEvent } from 'react';
 
-import { api, ApiError, NEEDS_CONSENT } from '../../lib/api';
+import { api, ApiError, NEEDS_CONSENT, type Choices } from '../../lib/api';
 import { t } from '../../lib/i18n';
+import { useKeyboardRoom } from '../../lib/keyboardRoom';
 import { DOWNLOADS_KEY } from './DownloadsPage';
+import { LinkChoices } from './LinkChoices';
 import { TorrentFiles, VpnWarning } from './TorrentFiles';
+
+const CHOICES_KEY = ['choices'];
 
 /** A magnet link or a .torrent file, to read before choosing its files. */
 interface Source {
@@ -39,7 +43,16 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     await client.invalidateQueries({ queryKey: DOWNLOADS_KEY });
     close();
   };
-  const add = useMutation({ mutationFn: api.add, onSuccess: added });
+  const last = useQuery({ queryKey: CHOICES_KEY, queryFn: api.choices });
+  const [changed, setChanged] = useState<Choices>();
+  const choices = changed ?? last.data;
+  const add = useMutation({
+    mutationFn: api.add,
+    onSuccess: (_, sent) => {
+      if (sent.choices) client.setQueryData(CHOICES_KEY, sent.choices);
+      return added();
+    }
+  });
   // Closing the panel ends the search for people who share the magnet.
   const reading = useRef<AbortController>(null);
   const read = useMutation({
@@ -53,6 +66,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
   const asks = read.error instanceof ApiError && read.error.status === NEEDS_CONSENT;
   const error = add.error ?? (asks ? null : read.error);
   const pending = add.isPending || read.isPending;
+  const keyboard = useKeyboardRoom();
 
   useEffect(() => {
     field.current?.focus();
@@ -75,7 +89,7 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     add.reset();
     read.reset();
     if (isMagnet(url)) read.mutate({ torrent: url, consented: asks });
-    else add.mutate(url);
+    else add.mutate({ url, choices });
   };
 
   const readFile = (file: File | undefined) => {
@@ -94,6 +108,11 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     <div
       className="dl-sheet-backdrop"
       data-closing={closing || undefined}
+      style={
+        keyboard
+          ? ({ '--keyboard-inset': `${keyboard.inset}px`, '--panel-room': `${keyboard.visible}px`, '--panel-safe-bottom': '0px' } as CSSProperties)
+          : undefined
+      }
       onPointerDown={(event) => {
         pressedOutside.current = event.target === event.currentTarget;
       }}
@@ -130,6 +149,13 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
               }}
               required
             />
+            {!isMagnet(url) && (
+              <LinkChoices
+                choices={choices}
+                note={last.error && !choices ? t('loadError', { error: last.error.message }) : t(changed ? 'choices.kept' : 'choices.same')}
+                onChange={setChanged}
+              />
+            )}
             {read.isPending && typeof read.variables.torrent === 'string' && (
               <p className="dl-note" role="status" style={{ marginTop: '0.875rem' }}>
                 {t('torrent.reading')}

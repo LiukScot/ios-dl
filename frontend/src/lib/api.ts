@@ -40,6 +40,17 @@ const download = z.object({
 
 export type Download = z.infer<typeof download>;
 
+const choices = z.object({
+  media: z.enum(['video', 'audio']),
+  /** At most. */
+  quality: z.enum(['best', '1080p', '720p', '480p']),
+  video_format: z.enum(['original', 'mp4', 'mkv']),
+  audio_format: z.enum(['original', 'm4a', 'mp3']),
+  subtitles: z.boolean()
+});
+/** How a link is saved. Torrents, images and GIFs ignore it. */
+export type Choices = z.infer<typeof choices>;
+
 const cookieSite = z.object({ domain: z.string(), updated_at: z.number() });
 export type CookieSite = z.infer<typeof cookieSite>;
 
@@ -119,7 +130,10 @@ async function request<T>(path: string, schema: z.ZodType<T> | null, init?: Requ
 
 export const api = {
   downloads: () => request('/api/downloads', z.array(download)),
-  add: (url: string) => request('/api/downloads', download, { method: 'POST', body: JSON.stringify({ url }) }),
+  /** The choices of the last link. */
+  choices: () => request('/api/choices', choices),
+  /** Without `choices` the server takes those of the last link. */
+  add: (link: { url: string; choices?: Choices }) => request('/api/downloads', download, { method: 'POST', body: JSON.stringify(link) }),
   pause: (id: string) => request(`/api/downloads/${id}/pause`, download, { method: 'POST' }),
   resume: (id: string) => request(`/api/downloads/${id}/resume`, download, { method: 'POST' }),
   resumeWithoutVpn: (id: string) => request(`/api/downloads/${id}/resume?without_vpn=true`, download, { method: 'POST' }),

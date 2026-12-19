@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { download, torrents } from '../../test/download';
+import { choices, download, torrents } from '../../test/download';
 import { button, render, serve, settle, type } from '../../test/render';
 import { AddSheet } from './AddSheet';
 
@@ -12,7 +12,7 @@ const click = (target: Element) => target.dispatchEvent(new MouseEvent('click', 
 describe('AddSheet', () => {
   it('leaves the focus where the user put it when the page re-renders', async () => {
     const sheet = await render(<AddSheet onClose={() => {}} />);
-    const cancel = [...document.querySelectorAll('button')].find((button) => button.type === 'button')!;
+    const cancel = button('Cancel');
     cancel.focus();
     // The page passes a new onClose on every poll.
     await sheet.rerender(<AddSheet onClose={() => {}} />);
@@ -55,6 +55,76 @@ describe('AddSheet', () => {
     await render(<AddSheet onClose={vi.fn()} />);
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(backdrop().dataset.closing).toBe('true');
+  });
+
+  it('rises above the keyboard of a phone, not for a page zoomed with two fingers', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(844);
+    await render(<AddSheet onClose={() => {}} />);
+    const inset = () => backdrop().style.getPropertyValue('--keyboard-inset');
+    const change = (now: Partial<typeof viewport>) => act(() => void Object.assign(viewport, now).dispatchEvent(new Event('resize')));
+    expect(inset()).toBe('');
+    change({ height: 508 });
+    expect(inset()).toBe('336px');
+    change({ offsetTop: 100 });
+    expect(inset()).toBe('236px');
+    change({ height: 422, offsetTop: 0, scale: 2 });
+    expect(inset()).toBe('');
+  });
+
+  describe('the choices', () => {
+    const row = () => document.querySelector<HTMLButtonElement>('.dl-choices');
+    const option = (text: string) => [...document.querySelectorAll('.dl-choice label')].find((label) => label.textContent === text)!.querySelector('input')!;
+    const choose = (text: string) => act(() => option(text).click());
+    const groups = () => [...document.querySelectorAll('.dl-choice legend')].map((legend) => legend.textContent);
+    const routes = { 'GET /api/choices': { body: choices() }, 'POST /api/downloads': { body: download() }, 'GET /api/downloads': { body: [] } };
+    const sent = (fetch: ReturnType<typeof serve>) => JSON.parse(fetch.mock.calls.find(([, init]) => init?.method === 'POST')![1]!.body as string);
+    const submit = async () => {
+      type(document.querySelector('#add-url')!, 'https://ex.ample/v');
+      act(() => document.querySelector('form')!.requestSubmit());
+      await settle();
+    };
+
+    it('shows the last ones in a row, changes them and sends them with the link', async () => {
+      const fetch = serve(routes);
+      await render(<AddSheet onClose={vi.fn()} />);
+      await settle();
+      expect(row()!.textContent).toBe('Video · Best · MP4 for iPhoneSame as last time');
+      expect(groups()).toEqual([]);
+      act(() => row()!.click());
+      expect(document.activeElement).toBe(document.body);
+      expect(groups()).toEqual(['Download', 'Quality, at most', 'Format']);
+      choose('720p');
+      act(() => document.querySelector<HTMLInputElement>('[role="switch"]')!.click());
+      expect(row()!.textContent).toBe('Video · 720p · MP4 for iPhone · SubtitlesAlso for the next links');
+      choose('Audio only');
+      expect(groups()).toEqual(['Download', 'Format']);
+      choose('MP3');
+      await submit();
+      expect(sent(fetch)).toEqual({
+        url: 'https://ex.ample/v',
+        choices: choices({ media: 'audio', quality: '720p', audio_format: 'mp3', subtitles: true })
+      });
+    });
+
+    it('still sends the link when the server does not say the last ones', async () => {
+      const fetch = serve({ ...routes, 'GET /api/choices': { status: 500, body: { error: 'No database.' } } });
+      await render(<AddSheet onClose={vi.fn()} />);
+      await settle();
+      expect(row()!.disabled).toBe(true);
+      expect(row()!.textContent).toContain('No database.');
+      await submit();
+      expect(sent(fetch)).toEqual({ url: 'https://ex.ample/v' });
+    });
+
+    it('are not offered for a magnet, which ignores them', async () => {
+      serve(routes);
+      await render(<AddSheet onClose={vi.fn()} />);
+      await settle();
+      type(document.querySelector('#add-url')!, 'magnet:?xt=urn:btih:abc');
+      expect(row()).toBeNull();
+    });
   });
 
   describe('with a torrent', () => {
