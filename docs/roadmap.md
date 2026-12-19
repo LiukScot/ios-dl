@@ -25,10 +25,10 @@ others get one each:
    widget ([widget](homepage-widget.md)), and the install on the owner's
    server.
 
-5. **Choose what to download.** Quality choice, container choice, codec choice,
-   audio language / dub track, audio only, audio format, bitrate, video without
-   audio, presets, per-site rules. It comes first after the install because every
-   other downloader has it.
+5. **Choose what to download.** Built: quality, container, audio only, audio
+   format, last choices ([how it works](ytdlp-runtime.md#choices-for-a-link)).
+   Left: codec choice, audio language / dub track, bitrate, video without
+   audio, presets, per-site rules.
 6. **Many links.** Playlists and channels, batch from a list, parallel downloads
    in Settings, search the queue, schedule, subscriptions.
 7. **What goes in the file.** Embed metadata, thumbnail, subtitles, chapters,

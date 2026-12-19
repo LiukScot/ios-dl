@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { download as item, torrent, torrents } from '../../test/download';
-import { detail, fileKind, group, percent, title, typedNumber, vpnRule } from './model';
+import { choices, download as item, torrent, torrents } from '../../test/download';
+import { choicesLine, detail, fileKind, group, percent, title, typedNumber, vpnRule } from './model';
 
 const noon = new Date('2026-12-18T12:00:00');
 const at = (iso: string) => new Date(iso).getTime() / 1000;
@@ -52,6 +52,7 @@ describe('detail', () => {
 
   it('explains a login failure and shows other errors as they are', () => {
     expect(detail(item({ status: 'failed', error_kind: 'login', error: 'raw' }))).toContain('cookie');
+    expect(detail(item({ status: 'failed', error_kind: 'format', error: 'raw' }))).toContain('other options');
     expect(detail(item({ status: 'failed', error_kind: 'other', error: 'HTTP Error 500' }))).toBe('HTTP Error 500');
   });
 
@@ -107,6 +108,14 @@ describe('vpnRule', () => {
     expect(vpnRule(torrents({ settings: { ...settings, ask_without_vpn: false } }))).toBe('Torrents start anyway');
     expect(vpnRule(torrents({ vpn: 'on' }))).toBe('Torrents use it');
     expect(vpnRule(torrents({ vpn: 'off' }))).toBe('Torrents wait for it');
+  });
+});
+
+describe('choicesLine', () => {
+  it('leaves out what the other medium ignores', () => {
+    expect(choicesLine(choices())).toBe('Video · Best · MP4 for iPhone');
+    expect(choicesLine(choices({ quality: '720p', video_format: 'mkv', subtitles: true }))).toBe('Video · 720p · MKV · Subtitles');
+    expect(choicesLine(choices({ media: 'audio', subtitles: true }))).toBe('Audio only · M4A');
   });
 });
 

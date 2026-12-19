@@ -57,8 +57,10 @@ something.
   gallery-dl. Torrents through magnet links and `.torrent` files.
 - Logins are kept as cookies per site on the server and never leave it except
   to the site they belong to. They never appear in logs.
-- External input (a pasted link, the API) passes only a URL or a torrent. It
-  never sets yt-dlp or gallery-dl options.
+- External input passes only a URL or a torrent, plus choices from a fixed
+  list the server defines, such as audio only or at most 1080p. The server
+  turns each choice into arguments itself. Free text never becomes a yt-dlp
+  or gallery-dl option or argument; the URL goes after `--`.
 - Not in phase 1: the iOS app, user accounts, access from the internet, debrid
   services.
 

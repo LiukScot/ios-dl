@@ -22,8 +22,8 @@ paths:
       summary: Queue a link.
       description: >
         Only an http or https link is accepted. It reaches yt-dlp or
-        gallery-dl as a URL argument after `--`; nothing else in the request
-        sets their options.
+        gallery-dl as a URL argument after `--`. The server turns the choices
+        into options itself; nothing else in the request sets them.
       requestBody:
         required: true
         content:
@@ -33,6 +33,9 @@ paths:
               required: [url]
               properties:
                 url: { type: string, examples: ['https://i.redd.it/abc.gif'] }
+                choices:
+                  description: Without them the link takes those of the last one.
+                  $ref: '#/components/schemas/Choices'
       responses:
         '201':
           description: The queued download.
@@ -132,6 +135,15 @@ paths:
       responses:
         '204': { description: Deleted. }
         '404': { $ref: '#/components/responses/Error' }
+  /api/choices:
+    get:
+      summary: The choices of the last link, which the next one starts from.
+      responses:
+        '200':
+          description: The choices; the usual ones when no link was added yet.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Choices' }
   /api/summary:
     get:
       summary: Counts and speed for a dashboard such as Homepage.
@@ -309,6 +321,16 @@ components:
             properties:
               error: { type: string }
   schemas:
+    Choices:
+      type: object
+      description: How a link is saved. Torrents and gallery-dl ignore them.
+      required: [media, quality, video_format, audio_format, subtitles]
+      properties:
+        media: { type: string, enum: [video, audio] }
+        quality: { type: string, enum: [best, 1080p, 720p, 480p], description: The most the shorter side of the video may have. }
+        video_format: { type: string, enum: [original, mp4, mkv], description: "`mp4` prefers H.264 and AAC, which an iPhone plays." }
+        audio_format: { type: string, enum: [original, m4a, mp3], description: Used when `media` is `audio`. }
+        subtitles: { type: boolean, description: English and Italian subtitles inside the video. }
     Tools:
       type: object
       required: [tools, checked_at, checking]
@@ -384,7 +406,7 @@ components:
         files_done: { type: integer, description: Files gallery-dl has saved so far. }
         speed: { type: integer, description: Bytes per second. }
         eta: { type: [integer, 'null'], description: Seconds left, when known. }
-        error_kind: { type: [string, 'null'], enum: [login, unsupported, vpn, other, null], description: "`vpn`: a torrent without the consent to go without one." }
+        error_kind: { type: [string, 'null'], enum: [login, unsupported, format, vpn, other, null], description: "`format`: the file cannot be converted to the chosen format. `vpn`: a torrent without the consent to go without one." }
         error: { type: [string, 'null'] }
         created_at: { type: integer, description: Unix time in seconds. }
         finished_at: { type: [integer, 'null'] }

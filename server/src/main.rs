@@ -1,11 +1,15 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use axum::http::{header, HeaderValue};
+use axum::Router;
 use tokio_util::sync::CancellationToken;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 use tracing_subscriber::EnvFilter;
 
 mod api;
+mod choices;
 mod db;
 mod engine;
 mod queue;
@@ -46,6 +50,18 @@ fn writable(dir: &Path, what: &str) -> Result<(), String> {
                 dir.display()
             )
         })
+}
+
+/// The files of the interface; any other path gets its page. Without the header
+/// a browser keeps showing the old page for hours after an update.
+fn interface_files(web: &Path) -> Router {
+    let index = ServeFile::new(web.join("index.html"));
+    Router::new()
+        .fallback_service(ServeDir::new(web).fallback(index))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
 }
 
 #[tokio::main]
@@ -94,8 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let queue = Queue::new(config, conn);
     queue.tools.restore().await;
-    let index = ServeFile::new(web.join("index.html"));
-    let app = api::router(queue.clone()).fallback_service(ServeDir::new(&web).fallback(index));
+    let app = api::router(queue.clone()).fallback_service(interface_files(&web));
 
     let shutdown = CancellationToken::new();
     let updates = tokio::spawn(queue.tools.clone().run(shutdown.clone()));
@@ -147,6 +162,25 @@ async fn stop_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_browser_asks_again_for_the_page_after_an_update() {
+        let root = tempfile::tempdir().expect("dir");
+        std::fs::write(root.path().join("index.html"), b"page").expect("page");
+        std::fs::write(root.path().join("app.js"), b"code").expect("code");
+        for path in ["/", "/settings", "/app.js"] {
+            let request = Request::get(path).body(Body::empty()).expect("request");
+            let response = interface_files(root.path())
+                .oneshot(request)
+                .await
+                .expect("response");
+            assert!(response.status().is_success(), "{path}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        }
+    }
 
     #[test]
     fn an_empty_vpn_interface_is_none_and_a_path_is_refused() {

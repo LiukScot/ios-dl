@@ -49,8 +49,9 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Quality choice | all | Pick a resolution; the default is the best available. | planned |
-| Container choice | YTDLnis, Palladium, cobalt, Parabolic, OVD, 4K+ | Pick mp4, webm or mkv. | planned |
+| Quality choice | all | Pick best, 1080p, 720p or 480p as the most; the default is the best available. | done |
+| Container choice | YTDLnis, Palladium, cobalt, Parabolic, OVD, 4K+ | Pick the original, MP4 that plays on an iPhone (the default) or MKV. | done |
+| Last choices | — | The add panel starts from the choices of the last link, on every device ([how](ytdlp-runtime.md#choices-for-a-link)). | done |
 | Codec choice | cobalt, OVD | Pick H.264, VP9 or AV1. | planned |
 | Audio language / dub track | cobalt, 4K+ | Pick the audio track language. | planned |
 | Presets | 4K+ (Smart Mode) | Save a format choice and reuse it with one tap. | planned |
@@ -61,8 +62,8 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| Audio only | all | Download only the audio. | planned |
-| Audio format | cobalt, Parabolic, OVD, 4K+ | mp3, m4a, opus, flac or wav. | planned |
+| Audio only | all | Download only the audio. | done |
+| Audio format | cobalt, Parabolic, OVD, 4K+ | Pick the original, M4A (the default) or MP3. | done |
 | Bitrate | cobalt | Pick the bitrate. | planned |
 | Synced lyrics (`.lrc`) | YTDLnis | Fetch and save lyrics with the track. | planned |
 | Video without audio | cobalt | Save the video track only. | planned |
@@ -74,7 +75,7 @@ How they work: [torrents.md](torrents.md).
 | Embed metadata | Seal, YTDLnis, cobalt, Parabolic, OVD | Title, artist and date are in the saved file. | planned |
 | Metadata editor | YTDLnis | Edit the metadata before saving. | planned |
 | Thumbnail | Seal, YTDLnis | Embed the thumbnail or save it apart. | partial |
-| Subtitles | Seal, YTDLnis, cobalt, Parabolic, OVD, 4K+ | Pick languages; embed or save them. | planned |
+| Subtitles | Seal, YTDLnis, cobalt, Parabolic, OVD, 4K+ | Pick languages; embed or save them. Today: English and Italian inside the video, when the author wrote them. | partial |
 | Chapters | YTDLnis | Embed chapters, or split the file by chapter. | planned |
 | SponsorBlock | Seal, YTDLnis, OVD | Remove sponsor segments or mark them as chapters. | planned |
 | DeArrow titles | YTDLnis | Use the community title instead of the clickbait one. | planned |
@@ -135,7 +136,8 @@ How they work: [torrents.md](torrents.md).
 
 | Feature | Seen in | Acceptance check | Status |
 | --- | --- | --- | --- |
-| GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up and back. All motion stops with Reduce Motion. | done |
+| GoonCave design system | — | Same tokens and base components as GoonCave; light and dark mode; works at phone and desktop width. The navbar shows icons; on a desktop the active page also shows its name; its fill slides to the page tapped, the page rises in, and the add-link panel slides up from the bottom edge and back, on a wide screen over the + button, and stays above the on-screen keyboard. All motion stops with Reduce Motion. | done |
+| New page after an update | — | After an update of one-dl the next load shows the new page: the browser asks the server each time whether it changed. | done |
 | Homepage widget | — | The Homepage dashboard shows active, queued and failed downloads and the speed ([widget](homepage-widget.md)). The server side is built. | partial |
 | Liquid Glass design | — | Native iOS 26 look; works with Reduce Transparency and Reduce Motion. | phase 2 |
 | Progress notifications | Seal, YTDLnis, OVD | A notification says when a download ends or fails. | phase 2 |
