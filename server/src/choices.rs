@@ -66,6 +66,16 @@ pub enum AudioFormat {
     Mp3,
 }
 
+/// What goes in the file besides the media. Less of it when a run could not
+/// write it: a cover must not cost the video.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tags {
+    /// Title, author, date, chapters and the cover.
+    All,
+    NoCover,
+    None,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Choices {
     pub media: Media,
@@ -82,7 +92,7 @@ impl Choices {
     }
 
     /// The yt-dlp arguments of these choices.
-    pub fn args(&self) -> Vec<String> {
+    pub fn args(&self, tags: Tags) -> Vec<String> {
         let mut args: Vec<&str> = Vec::new();
         let order = self.order();
         match self.media {
@@ -132,6 +142,15 @@ impl Choices {
                     args.push("--ignore-errors");
                 }
             }
+        }
+        if tags != Tags::None {
+            args.push("--embed-metadata");
+        }
+        // To hold a cover yt-dlp turns a WebM into an MKV, which is not the
+        // original any more.
+        let original = self.media == Media::Video && self.video_format == VideoFormat::Original;
+        if tags == Tags::All && !original {
+            args.push("--embed-thumbnail");
         }
         args.into_iter().map(String::from).collect()
     }
@@ -194,7 +213,7 @@ mod tests {
     fn args(change: impl FnOnce(&mut Choices)) -> String {
         let mut choices = Choices::default();
         change(&mut choices);
-        choices.args().join(" ")
+        choices.args(Tags::None).join(" ")
     }
 
     #[test]
@@ -243,6 +262,26 @@ mod tests {
     fn subtitles_go_inside_the_video() {
         assert!(args(|c| c.subtitles = true)
             .ends_with("--embed-subs --sub-langs en.*,it.* --ignore-errors"));
+    }
+
+    #[test]
+    fn a_cover_goes_in_every_file_but_an_original_video() {
+        let tags = |tags, media, video_format| {
+            let choices = Choices {
+                media,
+                video_format,
+                ..Default::default()
+            };
+            let args = choices.args(tags);
+            let has = |name: &str| args.iter().any(|arg| arg == name);
+            (has("--embed-metadata"), has("--embed-thumbnail"))
+        };
+        use {Media::*, VideoFormat::*};
+        assert_eq!(tags(Tags::All, Video, Mp4), (true, true));
+        assert_eq!(tags(Tags::All, Video, Original), (true, false));
+        assert_eq!(tags(Tags::All, Audio, Original), (true, true));
+        assert_eq!(tags(Tags::NoCover, Video, Mp4), (true, false));
+        assert_eq!(tags(Tags::None, Video, Mp4), (false, false));
     }
 
     #[test]

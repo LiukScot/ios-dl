@@ -51,6 +51,27 @@ const choices = z.object({
 /** How a link is saved. Torrents, images and GIFs ignore it. */
 export type Choices = z.infer<typeof choices>;
 
+const playlist = z.object({
+  title: z.string().nullable(),
+  /** Empty when the link is not a playlist. */
+  entries: z.array(z.object({ url: z.string(), title: z.string().nullable(), duration: z.number().nullable() })),
+  /** The playlist goes on after the last entry. */
+  more: z.boolean()
+});
+export type Playlist = z.infer<typeof playlist>;
+
+export interface NewLink {
+  url: string;
+  /** Shown until the download says its own. */
+  title?: string | null;
+}
+
+const settings = z.object({
+  /** Links that download at once. Torrents have their own limit. */
+  parallel: z.number()
+});
+export type Settings = z.infer<typeof settings>;
+
 const cookieSite = z.object({ domain: z.string(), updated_at: z.number() });
 export type CookieSite = z.infer<typeof cookieSite>;
 
@@ -132,8 +153,14 @@ export const api = {
   downloads: () => request('/api/downloads', z.array(download)),
   /** The choices of the last link. */
   choices: () => request('/api/choices', choices),
-  /** Without `choices` the server takes those of the last link. */
-  add: (link: { url: string; choices?: Choices }) => request('/api/downloads', download, { method: 'POST', body: JSON.stringify(link) }),
+  /** Queues up to 500 links with the same choices: all of them or none.
+   *  Without `choices` the server takes those of the last link. */
+  add: (links: NewLink[], choices?: Choices) =>
+    request('/api/downloads/batch', z.object({ added: z.number() }), { method: 'POST', body: JSON.stringify({ links, choices }) }),
+  /** Lists a playlist or a channel without downloading it. */
+  readPlaylist: (url: string, signal: AbortSignal) => request('/api/playlist', playlist, { method: 'POST', body: JSON.stringify({ url }), signal }),
+  settings: () => request('/api/settings', settings),
+  setSettings: (change: Settings) => request('/api/settings', settings, { method: 'PUT', body: JSON.stringify(change) }),
   pause: (id: string) => request(`/api/downloads/${id}/pause`, download, { method: 'POST' }),
   resume: (id: string) => request(`/api/downloads/${id}/resume`, download, { method: 'POST' }),
   resumeWithoutVpn: (id: string) => request(`/api/downloads/${id}/resume?without_vpn=true`, download, { method: 'POST' }),

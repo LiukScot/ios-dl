@@ -1,5 +1,6 @@
 import type { Choices, Download, Torrent, Torrents } from '../../lib/api';
 import { bytes, duration, percentage, ratio, speed, when } from '../../lib/format';
+import type { Question } from '../../lib/confirm';
 import { t, tCount } from '../../lib/i18n';
 
 export interface Groups {
@@ -23,6 +24,15 @@ export function group(items: Download[]): Groups {
     down: active.reduce((sum, item) => sum + (item.status === 'running' ? item.speed : 0), 0),
     up: items.reduce((sum, item) => sum + (item.torrent?.upload_speed ?? 0), 0)
   };
+}
+
+/** The downloads whose title or site contains every word of `query`. */
+export function search(items: Download[], query: string): Download[] {
+  const words = query.toLocaleLowerCase().split(/\s+/);
+  return items.filter((item) => {
+    const text = `${title(item)} ${item.site}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }
 
 export function title(item: Download): string {
@@ -79,6 +89,21 @@ export function vpnRule(torrents: Torrents): string {
   if (torrents.vpn === 'off') return t('vpn.wait');
   return t(asksFirst(torrents) ? 'vpn.ask' : 'vpn.skip');
 }
+
+/** What to ask before removing a download, whatever its state. */
+export function removalQuestion(item: Download): Question {
+  const name = title(item);
+  if (item.status !== 'done') return { title: t('confirm.remove', { name }), text: t('confirm.removeText'), action: t('action.remove'), destructive: true };
+  return {
+    title: t('confirm.delete', { name }),
+    text: t(item.torrent && !item.torrent.stopped ? 'confirm.deleteSeedingText' : 'confirm.deleteText'),
+    action: t('action.removeFiles'),
+    destructive: true
+  };
+}
+
+/** What to ask before a torrent uses the server's own address. */
+export const vpnQuestion = (action: string): Question => ({ title: t('torrent.warning.title'), text: t('torrent.warning.text'), action });
 
 /** The choices in one line. Those the other medium ignores are left out. */
 export function choicesLine(choices: Choices): string {

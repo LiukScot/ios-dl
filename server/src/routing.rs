@@ -24,7 +24,8 @@ impl Engine {
     }
 }
 
-/// Accepts only an absolute `http` or `https` link with a host, trimmed.
+/// Accepts only an absolute `http` or `https` link with a host, trimmed. A
+/// YouTube playlist loses the `VL` some YouTube Music links put before its id.
 pub fn parse_link(text: &str) -> Option<Url> {
     let text = text.trim();
     if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -32,7 +33,20 @@ pub fn parse_link(text: &str) -> Option<Url> {
     }
     let url = Url::parse(text).ok()?;
     let web = matches!(url.scheme(), "http" | "https");
-    (web && url.host_str().is_some()).then_some(url)
+    (web && url.host_str().is_some()).then(|| without_vl(url))
+}
+
+/// yt-dlp adds `VL` to a playlist's id by itself, and YouTube refuses it twice.
+fn without_vl(mut url: Url) -> Url {
+    let prefixed = |(key, value): &(String, String)| key == "list" && value.starts_with("VL");
+    let mut query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    if on_domain(&site(&url), "youtube.com") && query.iter().any(prefixed) {
+        for (_, value) in query.iter_mut().filter(|pair| prefixed(pair)) {
+            value.drain(..2);
+        }
+        url.query_pairs_mut().clear().extend_pairs(query);
+    }
+    url
 }
 
 /// The host without `www.`, which names the site and keys its cookies.
@@ -75,6 +89,21 @@ mod tests {
             "https://youtu.be/abc"
         );
         assert!(parse_link("http://example.com/x?y=1").is_some());
+    }
+
+    #[test]
+    fn a_youtube_playlist_loses_the_prefix_youtube_music_adds() {
+        assert_eq!(
+            url("https://music.youtube.com/playlist?list=VLPLab&si=x%20y").as_str(),
+            "https://music.youtube.com/playlist?list=PLab&si=x+y"
+        );
+        for text in [
+            "https://www.youtube.com/playlist?list=PLabVL",
+            "https://www.youtube.com/watch?v=VLabcdefghi",
+            "https://example.com/playlist?list=VLPLab&si=x%20y",
+        ] {
+            assert_eq!(url(text).as_str(), text);
+        }
     }
 
     #[test]

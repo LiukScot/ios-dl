@@ -2,7 +2,7 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { download, torrent, torrents } from '../../test/download';
-import { button, render, serve, settle, type } from '../../test/render';
+import { answer, button, question, render, serve, settle, type } from '../../test/render';
 import { DownloadsPage } from './DownloadsPage';
 
 describe('DownloadsPage', () => {
@@ -18,6 +18,28 @@ describe('DownloadsPage', () => {
     await settle();
     const alert = document.querySelector('[role="alert"]')!;
     expect(alert.textContent).toBe('The download already finished.');
+  });
+
+  it('finds a download by words of its title or site, in every section', async () => {
+    const items = Array.from({ length: 8 }, (_, n) => download({ id: `${n}`, title: `Song ${n}` }));
+    items.push(download({ id: 'f', status: 'failed', title: 'Lake walk', site: 'vimeo.com', error: 'No.' }));
+    serve({ 'GET /api/downloads': { body: items } });
+    const page = await render(<DownloadsPage />);
+    await settle();
+    const field = () => document.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(field(), 'nine are all in view').toBeNull();
+
+    serve({ 'GET /api/downloads': { body: [...items, download({ id: 'l', title: 'Lake swim' })] } });
+    await page.rerender(<DownloadsPage key="again" />);
+    await settle();
+    const titles = () => [...document.querySelectorAll('.list-group-item .dl-title')].map((title) => title.textContent);
+    type(field()!, 'LAKE');
+    expect(titles()).toEqual(['Lake walk', 'Lake swim']);
+    type(field()!, 'lake vimeo');
+    expect(titles()).toEqual(['Lake walk']);
+    type(field()!, 'mountain');
+    expect(titles()).toEqual([]);
+    expect(document.querySelector('[role="status"]')!.textContent).toContain('mountain');
   });
 
   it('gives each state of the queue its own buttons, in queue order', async () => {
@@ -123,29 +145,23 @@ describe('DownloadsPage', () => {
 
     it('says that deleting it ends the seeding, and deletes only after a yes', async () => {
       await open();
-      const confirm = vi.fn(() => false);
-      vi.stubGlobal('confirm', confirm);
       act(() => button('Delete from the server').click());
-      await settle();
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('It also stops seeding.'));
+      expect(question()).toContain('It also stops seeding.');
+      await answer(false);
       const deleted = () => vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE');
       expect(deleted()).toBe(false);
-      confirm.mockReturnValue(true);
       act(() => button('Delete from the server').click());
-      await settle();
+      await answer(true);
       expect(deleted()).toBe(true);
     });
 
     it('asks before seeding without a VPN', async () => {
       const changes = await open({ stopped: 'vpn' });
-      const confirm = vi.fn(() => false);
-      vi.stubGlobal('confirm', confirm);
       act(() => button('Seed without VPN').click());
-      await settle();
+      await answer(false);
       expect(changes()).toEqual([]);
-      confirm.mockReturnValue(true);
       act(() => button('Seed without VPN').click());
-      await settle();
+      await answer(true);
       expect(changes()).toEqual([{ active: true, without_vpn: true }]);
     });
 
@@ -153,6 +169,26 @@ describe('DownloadsPage', () => {
       await open({ stopped: 'files' });
       expect(buttons()).toEqual(['Delete from the server']);
     });
+  });
+
+  it.each([
+    ['a paused torrent', { status: 'paused', torrent: torrent() }],
+    ['a failed torrent', { status: 'failed', error: 'No space left', torrent: torrent() }],
+    ['a queued link', { status: 'queued' }],
+    ['a finished link', { status: 'done' }]
+  ] as const)('removes %s only after a yes', async (_, patch) => {
+    const fetch = serve({ 'GET /api/downloads': { body: [download({ id: 'r', title: 'Spring', ...patch })] }, 'GET /api/torrents': { body: torrents() } });
+    const { host } = await render(<DownloadsPage />);
+    const bin = () => host.querySelector<HTMLButtonElement>('[aria-label="Remove"], [aria-label="Delete from the server"]') ?? button('Remove');
+    await settle();
+    act(() => bin().click());
+    expect(question()).toContain('Spring');
+    await answer(false);
+    const deleted = () => fetch.mock.calls.some(([, init]) => init?.method === 'DELETE');
+    expect(deleted()).toBe(false);
+    act(() => bin().click());
+    await answer(true);
+    expect(deleted()).toBe(true);
   });
 
   it('retries through a VPN set up meanwhile, storing no consent', async () => {
@@ -168,11 +204,10 @@ describe('DownloadsPage', () => {
   it('retries a torrent that has no VPN only with the consent', async () => {
     const item = download({ id: 'v', status: 'failed', error_kind: 'vpn', error: 'No VPN is set up.', torrent: torrent() });
     const fetch = serve({ 'GET /api/downloads': { body: [item] }, 'POST /api/downloads/v/resume?without_vpn=true': { body: item } });
-    vi.stubGlobal('confirm', () => true);
     await render(<DownloadsPage />);
     await settle();
     act(() => button('Download without VPN').click());
-    await settle();
+    await answer(true);
     expect(fetch).toHaveBeenCalledWith('/api/downloads/v/resume?without_vpn=true', expect.objectContaining({ method: 'POST' }));
   });
 });

@@ -43,6 +43,99 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Download' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/downloads/batch:
+    post:
+      summary: Queue many links with the same choices, all of them or none.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [links]
+              properties:
+                links:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [url]
+                    properties:
+                      url: { type: string }
+                      title: { type: [string, 'null'], description: Shown until the download says its own. Cut to 300 characters. }
+                choices:
+                  description: Without them the links take those of the last one.
+                  $ref: '#/components/schemas/Choices'
+      responses:
+        '201':
+          description: How many links were queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added]
+                properties:
+                  added: { type: integer }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/playlist:
+    post:
+      summary: List the videos of a playlist or channel without downloading them.
+      description: It can take up to a minute. Closing the request stops it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string }
+      responses:
+        '200':
+          description: The videos. There are none when the link is not a playlist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, entries, more]
+                properties:
+                  title: { type: [string, 'null'] }
+                  entries:
+                    type: array
+                    maxItems: 500
+                    items:
+                      type: object
+                      required: [url, title, duration]
+                      properties:
+                        url: { type: string }
+                        title: { type: [string, 'null'] }
+                        duration: { type: [number, 'null'], description: Seconds. }
+                  more: { type: boolean, description: The playlist goes on after the last entry. }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/settings:
+    get:
+      summary: The settings of link downloads.
+      responses:
+        '200':
+          description: The settings in use.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+    put:
+      summary: Change the settings. They apply at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: The settings now in use.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/downloads/{id}:
     delete:
       summary: Remove a download and delete its files from the server.
@@ -321,6 +414,11 @@ components:
             properties:
               error: { type: string }
   schemas:
+    Settings:
+      type: object
+      required: [parallel]
+      properties:
+        parallel: { type: integer, minimum: 1, maximum: 5, description: Links that download at the same time. Torrents have their own limit. }
     Choices:
       type: object
       description: How a link is saved. Torrents and gallery-dl ignore them.

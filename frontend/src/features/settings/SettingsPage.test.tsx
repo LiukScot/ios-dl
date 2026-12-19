@@ -1,7 +1,7 @@
 import { act } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { render, serve, settle } from '../../test/render';
+import { answer, render, serve, settle } from '../../test/render';
 import { SettingsPage } from './SettingsPage';
 
 const sites = ['accounts.google.com', 'ads.google.com', 'google.com', 'reddit.com'].map((domain) => ({ domain, updated_at: 1 }));
@@ -24,12 +24,11 @@ describe('SettingsPage', () => {
     await settle();
     expect(document.querySelector('.dl-title')!.textContent).toBe('4 sites');
     const deleteAll = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Delete all')!;
-    vi.stubGlobal('confirm', () => false);
     act(() => deleteAll.click());
+    await answer(false);
     expect(fetch).not.toHaveBeenCalledWith('/api/cookies', expect.objectContaining({ method: 'DELETE' }));
-    vi.stubGlobal('confirm', () => true);
     act(() => deleteAll.click());
-    await settle();
+    await answer(true);
     expect(fetch).toHaveBeenCalledWith('/api/cookies', expect.objectContaining({ method: 'DELETE' }));
   });
 });

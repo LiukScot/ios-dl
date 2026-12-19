@@ -2,9 +2,10 @@ import { CircleStop, Download as SaveIcon, Infinity as NoLimit, RotateCcw, Slide
 import { useState, type FormEvent } from 'react';
 
 import { fileUrl, type Download, type SeedingChange, type Torrent } from '../../lib/api';
+import { useConfirm } from '../../lib/confirm';
 import { bytes, duration, ratio } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { limitReached, title, typedNumber } from './model';
+import { limitReached, typedNumber, vpnQuestion } from './model';
 import { useAsksFirst } from './useTorrents';
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -30,6 +31,7 @@ export function SeedingDetails({
   onChange: (change: SeedingChange) => void;
   onRemove: () => void;
 }) {
+  const confirm = useConfirm();
   const [own, setOwn] = useState<string | null>(null);
   const { stopped } = torrent;
   // Its files are gone: nothing can start it again.
@@ -48,12 +50,9 @@ export function SeedingDetails({
     limit({ limit: 'own', ratio: typed });
     setOwn(null);
   };
-  const again = () => {
+  const again = async () => {
     if (!withoutVpn) onChange({ active: true });
-    else if (window.confirm(`${t('torrent.warning.title')} ${t('torrent.warning.text')}`)) onChange({ active: true, without_vpn: true });
-  };
-  const remove = () => {
-    if (window.confirm(t(stopped ? 'confirm.removeFiles' : 'confirm.removeSeeding', { name: title(item) }))) onRemove();
+    else if (await confirm(vpnQuestion(t('seeding.againWithoutVpn')))) onChange({ active: true, without_vpn: true });
   };
 
   return (
@@ -106,7 +105,7 @@ export function SeedingDetails({
             {t('action.save')}
           </a>
         )}
-        <button type="button" className="btn btn-outline-light" onClick={remove}>
+        <button type="button" className="btn btn-outline-light" onClick={onRemove}>
           <Trash2 size={18} aria-hidden />
           {t('action.removeFiles')}
         </button>

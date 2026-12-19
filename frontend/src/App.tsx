@@ -49,7 +49,7 @@ export function App() {
   }, [settings]);
   return (
     <>
-      <main key={page} className={moved ? 'dl-main dl-page-in' : 'dl-main'}>
+      <main key={page} className={`dl-main${settings ? ' is-form' : ''}${moved ? ' dl-page-in' : ''}`}>
         {settings ? <SettingsPage site={location.searchParams.get('site')} /> : <DownloadsPage />}
       </main>
       <nav ref={nav} className="dl-nav" aria-label={t('nav.label')}>

@@ -63,6 +63,43 @@ One function chooses the engine for a link; every path calls it
 
 Site notes: [docs/sites/reddit.md](sites/reddit.md).
 
+## Playlists and many links
+
+`server/src/playlist.rs` lists a playlist or a channel with `yt-dlp
+--flat-playlist`, which reads the titles without opening each video: a channel
+of 300 videos takes about 6 seconds, and after 60 the server gives up. The tabs
+of a YouTube channel become one list. At most 500 videos are listed, and at
+most 500 links join the queue at once.
+
+The page decides from the address whether to ask for the list
+(`frontend/src/features/downloads/links.ts`), because asking for every link would
+add those seconds to each one:
+
+- A YouTube playlist or channel, or an address with `/playlist/`, `/sets/`,
+  `/album/` or `/showcase/`: the panel shows the videos to pick. When yt-dlp
+  finds no list there, the link downloads as usual.
+- A YouTube video with `list=`: the video downloads alone, and a row offers the
+  playlist.
+- Any other link downloads as one entry. A playlist of a site the page does not
+  know becomes one entry with many files.
+
+Some YouTube Music links put `VL` before the playlist's id (`list=VLPL…`).
+yt-dlp adds that prefix by itself and YouTube refuses it twice, so
+`routing::parse_link` removes it from every link.
+
+Each picked video is a download of its own, with the title from the list until
+yt-dlp says the real one. Links pasted together are added in one transaction:
+all, or none when one is not a web link. The page refuses a playlist or a
+channel among them, because it would download whole without asking.
+
+## What goes in the file
+
+yt-dlp writes title, author, date, chapters and the cover in every file
+(`--embed-metadata`, `--embed-thumbnail`). A video in its original format gets
+no cover: to hold one, yt-dlp turns a WebM into an MKV. A file that cannot hold
+its tags is kept without them: the server runs yt-dlp again on the file already
+downloaded, first without the cover, then without any tag.
+
 ## Choices for a link
 
 The add panel sends choices from a fixed list with the link. They are stored

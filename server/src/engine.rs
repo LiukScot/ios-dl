@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::choices::Choices;
+use crate::choices::{Choices, Tags};
 use crate::routing::Engine;
 
 /// The line yt-dlp prints for each progress step (`--progress-template`).
@@ -21,6 +21,7 @@ pub fn args(
     engine: Engine,
     link: &str,
     choices: &Choices,
+    tags: Tags,
     work_dir: &Path,
     cookie_file: Option<&Path>,
 ) -> Vec<String> {
@@ -52,7 +53,7 @@ pub fn args(
         Engine::GalleryDl => vec!["--directory".into(), dir],
     };
     if engine == Engine::YtDlp {
-        args.extend(choices.args());
+        args.extend(choices.args(tags));
     }
     if let Some(file) = cookie_file {
         args.push("--cookies".into());
@@ -176,7 +177,8 @@ pub fn classify(stderr: &str) -> Failure {
         Failure::Login
     } else if UNSUPPORTED.iter().any(|needle| text.contains(needle)) {
         Failure::Unsupported
-    } else if text.contains("postprocessing: ") {
+    } else if text.contains("postprocessing: ") || text.contains("thumbnail embedding") {
+        // With `--ignore-errors` the first prefix is missing.
         Failure::Format
     } else {
         Failure::Other
@@ -255,6 +257,7 @@ mod tests {
                 engine,
                 "--exec=rm",
                 &Choices::default(),
+                Tags::All,
                 Path::new("/w"),
                 Some(Path::new("/c.txt")),
             );
@@ -274,6 +277,7 @@ mod tests {
             Engine::YtDlp,
             "https://x",
             &Choices::default(),
+            Tags::All,
             Path::new("/w"),
             None,
         );
@@ -285,7 +289,14 @@ mod tests {
     fn no_cookie_option_without_a_cookie() {
         let args = |engine| {
             let choices = Choices::default();
-            args(engine, "https://x", &choices, Path::new("/w"), None)
+            args(
+                engine,
+                "https://x",
+                &choices,
+                Tags::All,
+                Path::new("/w"),
+                None,
+            )
         };
         assert!(!args(Engine::YtDlp).contains(&"--cookies".to_string()));
         assert_eq!(
@@ -366,6 +377,10 @@ mod tests {
         );
         assert_eq!(
             classify("ERROR: Postprocessing: Conversion failed!"),
+            Failure::Format
+        );
+        assert_eq!(
+            classify("ERROR: Supported filetypes for thumbnail embedding are: mp3, mkv/mka"),
             Failure::Format
         );
         assert_eq!(

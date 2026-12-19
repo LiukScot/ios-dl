@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileUp } from 'lucide-react';
+import { FileUp, ListVideo } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties, type DragEvent, type FormEvent } from 'react';
 
-import { api, ApiError, NEEDS_CONSENT, type Choices } from '../../lib/api';
-import { t } from '../../lib/i18n';
+import { api, ApiError, NEEDS_CONSENT, type Choices, type NewLink } from '../../lib/api';
+import { t, tCount } from '../../lib/i18n';
 import { useKeyboardRoom } from '../../lib/keyboardRoom';
 import { DOWNLOADS_KEY } from './DownloadsPage';
 import { LinkChoices } from './LinkChoices';
+import { isMagnet, isWebLink, LINK_LIMIT, playlistLink, typedLinks } from './links';
+import { PlaylistVideos } from './PlaylistVideos';
 import { TorrentFiles, VpnWarning } from './TorrentFiles';
 
 const CHOICES_KEY = ['choices'];
@@ -19,19 +21,37 @@ interface Source {
 
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
 
-const isMagnet = (text: string) => /^\s*magnet:/i.test(text);
+/** The lines the field grows to before it scrolls. */
+const FIELD_LINES = 5;
 
-/** The panel the corner + button opens, for a link, a magnet or a .torrent
- *  file. Escape or a tap outside closes it. It rises from the bottom and sinks
- *  back before `onClose` unmounts it. */
+/** Why these links cannot be added, or null. */
+function problem(links: string[]): string | null {
+  if (links.length > LINK_LIMIT) return t('add.tooMany', { limit: LINK_LIMIT, count: links.length });
+  if (links.some(isMagnet)) return t('add.magnetAlone');
+  const wrong = links.find((link) => !isWebLink(link));
+  if (wrong !== undefined) return t('add.badLink', { link: wrong.slice(0, 80) });
+  // Added like this, a playlist would download whole.
+  const list = links.find((link) => playlistLink(link) === 'whole');
+  return list === undefined ? null : t('add.playlistAlone', { link: list.slice(0, 80) });
+}
+
+/** The panel the corner + button opens, for links, a playlist, a magnet or a
+ *  .torrent file. Escape or a tap outside closes it. It rises from the bottom
+ *  and sinks back before `onClose` unmounts it. */
 export function AddSheet({ onClose }: { onClose: () => void }) {
-  const [url, setUrl] = useState('');
+  const [text, setText] = useState('');
+  const links = typedLinks(text);
+  const url = links[0] ?? '';
+  const many = links.length > 1;
+  const playlist = many ? null : playlistLink(url);
+  const magnet = !many && isMagnet(url);
   const [closing, setClosing] = useState(false);
   const close = useCallback(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
     else setClosing(true);
   }, [onClose]);
-  const field = useRef<HTMLInputElement>(null);
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // The page re-renders on every poll; the Escape handler reads the newest close without refocusing the field.
   const latestClose = useRef(close);
@@ -47,14 +67,27 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
   const [changed, setChanged] = useState<Choices>();
   const choices = changed ?? last.data;
   const add = useMutation({
-    mutationFn: api.add,
-    onSuccess: (_, sent) => {
-      if (sent.choices) client.setQueryData(CHOICES_KEY, sent.choices);
+    mutationFn: (sent: NewLink[]) => api.add(sent, choices),
+    onSuccess: () => {
+      if (choices) client.setQueryData(CHOICES_KEY, choices);
       return added();
     }
   });
-  // Closing the panel ends the search for people who share the magnet.
+  // Closing the panel ends the search for people who share the magnet, and the reading of a playlist.
   const reading = useRef<AbortController>(null);
+  const list = useMutation({
+    mutationFn: (link: string) => {
+      reading.current?.abort();
+      reading.current = new AbortController();
+      return api.readPlaylist(link, reading.current.signal);
+    },
+    // The address looked like a playlist and is not one.
+    onSuccess: (found, link) => {
+      if (found.entries.length === 0 && !closing) add.mutate([{ url: link }]);
+    }
+  });
+  const videos = list.data && list.data.entries.length > 0 ? list.data : null;
+  const [refused, setRefused] = useState<string | null>(null);
   const read = useMutation({
     mutationFn: ({ torrent, consented }: Source) => {
       reading.current?.abort();
@@ -64,8 +97,8 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     }
   });
   const asks = read.error instanceof ApiError && read.error.status === NEEDS_CONSENT;
-  const error = add.error ?? (asks ? null : read.error);
-  const pending = add.isPending || read.isPending;
+  const error = refused ?? (add.error ?? list.error ?? (asks ? null : read.error))?.message;
+  const pending = add.isPending || read.isPending || list.isPending;
   const keyboard = useKeyboardRoom();
 
   useEffect(() => {
@@ -84,24 +117,36 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
     if (event.animationName === 'dl-sheet-out') onClose();
   };
 
+  const forget = () => {
+    setRefused(null);
+    add.reset();
+    list.reset();
+    read.reset();
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    add.reset();
-    read.reset();
-    if (isMagnet(url)) read.mutate({ torrent: url, consented: asks });
-    else add.mutate({ url, choices });
+    if (pending || links.length === 0) return;
+    forget();
+    if (magnet) read.mutate({ torrent: url, consented: asks });
+    else if (playlist === 'whole') list.mutate(url);
+    else {
+      const refusal = problem(links);
+      if (refusal) setRefused(refusal);
+      else add.mutate(links.map((link) => ({ url: link })));
+    }
   };
 
   const readFile = (file: File | undefined) => {
     if (!file || pending) return;
-    add.reset();
+    forget();
     read.mutate({ torrent: file, consented: false });
   };
   // A dragged link is left to the browser, which writes it in the field.
   const drop = (event: DragEvent) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    if (!read.data) readFile(event.dataTransfer.files[0]);
+    if (!read.data && !videos) readFile(event.dataTransfer.files[0]);
   };
 
   return (
@@ -123,6 +168,8 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
       <div className="dl-sheet" role="dialog" aria-modal="true" aria-labelledby="add-title" onAnimationEnd={closed}>
         {read.data ? (
           <TorrentFiles draft={read.data} consented={read.variables.consented} onAdded={added} onCancel={close} />
+        ) : videos ? (
+          <PlaylistVideos playlist={videos} pending={add.isPending} error={add.error} onAdd={add.mutate} onCancel={close} />
         ) : (
           <form onSubmit={submit}>
             <h2 id="add-title" className="appearance-group-title">
@@ -131,25 +178,53 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
             <label className="sr-only" htmlFor="add-url">
               {t('add.label')}
             </label>
-            <input
+            <textarea
               id="add-url"
               ref={field}
-              className="form-control"
-              style={{ height: '3rem', fontSize: '1rem' }}
-              type="url"
+              className="form-control dl-links"
+              rows={Math.min(Math.max(text.split('\n').length, 1), FIELD_LINES)}
+              wrap="off"
               inputMode="url"
+              enterKeyHint={touch ? 'enter' : 'go'}
               autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder={t('add.placeholder')}
-              value={url}
-              disabled={read.isPending}
+              value={text}
+              disabled={read.isPending || list.isPending}
+              // A touch keyboard has no Shift+Enter: there Enter starts a line and only the button sends.
+              onKeyDown={(event) => {
+                if (touch || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
               onChange={(event) => {
-                setUrl(event.target.value);
+                setText(event.target.value);
+                setRefused(null);
                 // The consent was asked for the link that was there before.
                 if (asks) read.reset();
               }}
               required
             />
-            {!isMagnet(url) && (
+            {playlist === 'inside' && (
+              <button
+                type="button"
+                className="dl-row dl-wrap dl-choices"
+                disabled={pending}
+                onClick={() => {
+                  forget();
+                  list.mutate(url);
+                }}
+              >
+                <span className="dl-text">
+                  <span className="dl-title block">{t('playlist.choose')}</span>
+                  <span className="dl-detail block">{t('playlist.inside')}</span>
+                </span>
+                <ListVideo size={20} aria-hidden />
+              </button>
+            )}
+            {!magnet && (
               <LinkChoices
                 choices={choices}
                 note={last.error && !choices ? t('loadError', { error: last.error.message }) : t(changed ? 'choices.kept' : 'choices.same')}
@@ -161,10 +236,15 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
                 {t('torrent.reading')}
               </p>
             )}
+            {list.isPending && (
+              <p className="dl-note" role="status" style={{ marginTop: '0.875rem' }}>
+                {t('playlist.reading')}
+              </p>
+            )}
             {asks && <VpnWarning />}
             {error && (
               <p className="dl-detail is-error" role="alert">
-                {error.message}
+                {error}
               </p>
             )}
             {/* No `accept`: iOS greys out the files whose extension it does not know. */}
@@ -188,8 +268,8 @@ export function AddSheet({ onClose }: { onClose: () => void }) {
                 <button type="button" className="btn btn-outline-light" onClick={close}>
                   {t('action.cancel')}
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={pending || url.trim() === ''}>
-                  {t(asks ? 'torrent.continue' : 'add.submit')}
+                <button type="submit" className="btn btn-primary" disabled={pending || links.length === 0}>
+                  {many ? tCount('add.many', links.length) : t(asks ? 'torrent.continue' : playlist === 'whole' ? 'playlist.show' : 'add.submit')}
                 </button>
               </div>
             </div>

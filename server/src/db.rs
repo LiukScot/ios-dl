@@ -8,10 +8,11 @@ use serde::Serialize;
 use crate::choices::Choices;
 use crate::torrents::store::{self, Torrent};
 
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     include_str!("../migrations/0001_downloads.sql"),
     include_str!("../migrations/0002_torrents.sql"),
     include_str!("../migrations/0003_choices.sql"),
+    include_str!("../migrations/0004_settings.sql"),
 ];
 
 pub fn now() -> i64 {
@@ -165,6 +166,21 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Download>> {
     Ok(Some(item))
 }
 
+/// How many links download at once, or `None` when the user has not chosen.
+pub fn parallel(conn: &Connection) -> rusqlite::Result<Option<u32>> {
+    conn.query_row("SELECT parallel FROM settings", [], |row| row.get(0))
+        .optional()
+}
+
+pub fn set_parallel(conn: &Connection, parallel: u32) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (id, parallel) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET parallel = excluded.parallel",
+        [parallel],
+    )?;
+    Ok(())
+}
+
 /// What the Homepage dashboard shows. Its fields are a public contract
 /// (`docs/homepage-widget.md`).
 #[derive(Debug, Serialize, PartialEq)]
@@ -222,6 +238,15 @@ pub fn set_engine(conn: &Connection, id: &str, engine: &str) -> rusqlite::Result
     conn.execute(
         "UPDATE downloads SET engine = ?2 WHERE id = ?1",
         params![id, engine],
+    )?;
+    Ok(())
+}
+
+/// The name to show until the program says the real one.
+pub fn set_title(conn: &Connection, id: &str, title: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE downloads SET title = ?2 WHERE id = ?1",
+        params![id, title],
     )?;
     Ok(())
 }

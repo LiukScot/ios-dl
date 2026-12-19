@@ -19,14 +19,17 @@ import {
 import { useState, type ReactNode } from 'react';
 
 import { api, fileUrl, thumbnailUrl, type Download, type SeedingChange } from '../../lib/api';
+import { useConfirm } from '../../lib/confirm';
 import { speed } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { navigate } from '../../lib/navigation';
-import { detail, group, percent, title, vpnRule } from './model';
+import { detail, group, percent, removalQuestion, search, title, vpnQuestion, vpnRule } from './model';
 import { SeedingDetails } from './SeedingDetails';
 import { useAsksFirst, useTorrents } from './useTorrents';
 
 export const DOWNLOADS_KEY = ['downloads'];
+/** With fewer downloads they are all in view. */
+const SEARCH_FROM = 10;
 
 /** Polls fast while something moves and stops while the tab is hidden. */
 export function useDownloads() {
@@ -57,6 +60,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 function useActions() {
+  const confirm = useConfirm();
   const client = useQueryClient();
   const refresh = () => client.invalidateQueries({ queryKey: DOWNLOADS_KEY });
   const pause = useMutation({ mutationFn: api.pause, onSettled: refresh });
@@ -71,8 +75,12 @@ function useActions() {
   return {
     pause: pause.mutate,
     resume: resume.mutate,
-    remove: remove.mutate,
-    resumeWithoutVpn: resumeWithoutVpn.mutate,
+    remove: async (item: Download) => {
+      if (await confirm(removalQuestion(item))) remove.mutate(item.id);
+    },
+    resumeWithoutVpn: async (id: string) => {
+      if (await confirm(vpnQuestion(t('torrent.retryWithoutVpn')))) resumeWithoutVpn.mutate(id);
+    },
     changeSeeding: (id: string, change: SeedingChange) => seeding.mutate({ id, change }),
     error
   };
@@ -117,11 +125,7 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
           </button>
         )}
         {item.error_kind === 'vpn' && asks ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => window.confirm(`${t('torrent.warning.title')} ${t('torrent.warning.text')}`) && actions.resumeWithoutVpn(item.id)}
-          >
+          <button type="button" className="btn btn-primary" onClick={() => actions.resumeWithoutVpn(item.id)}>
             {t('torrent.retryWithoutVpn')}
           </button>
         ) : (
@@ -130,7 +134,7 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
             {t('action.retry')}
           </button>
         )}
-        <button type="button" className="btn btn-outline-light" onClick={() => actions.remove(item.id)}>
+        <button type="button" className="btn btn-outline-light" onClick={() => actions.remove(item)}>
           <Trash2 size={18} aria-hidden />
           {t('action.remove')}
         </button>
@@ -141,7 +145,7 @@ function Failed({ item, actions }: { item: Download; actions: Actions }) {
 
 function Controls({ item, actions }: { item: Download; actions: Actions }) {
   const remove = (
-    <IconButton label={t('action.remove')} onClick={() => actions.remove(item.id)}>
+    <IconButton label={t('action.remove')} onClick={() => actions.remove(item)}>
       <Trash2 aria-hidden />
     </IconButton>
   );
@@ -161,11 +165,10 @@ function Controls({ item, actions }: { item: Download; actions: Actions }) {
           </IconButton>
         </>
       );
-    case 'done': {
-      const name = title(item);
+    case 'done':
       return (
         <>
-          <IconButton label={t('action.removeFiles')} onClick={() => window.confirm(t('confirm.removeFiles', { name })) && actions.remove(item.id)}>
+          <IconButton label={t('action.removeFiles')} onClick={() => actions.remove(item)}>
             <Trash2 aria-hidden />
           </IconButton>
           {item.files.length === 1 && (
@@ -175,7 +178,6 @@ function Controls({ item, actions }: { item: Download; actions: Actions }) {
           )}
         </>
       );
-    }
     default:
       return remove;
   }
@@ -205,7 +207,7 @@ function Item({ item, actions }: { item: Download; actions: Actions }) {
         )}
       </Row>
       {seeding && open && (
-        <SeedingDetails item={item} torrent={seeding} onChange={(change) => actions.changeSeeding(item.id, change)} onRemove={() => actions.remove(item.id)} />
+        <SeedingDetails item={item} torrent={seeding} onChange={(change) => actions.changeSeeding(item.id, change)} onRemove={() => actions.remove(item)} />
       )}
       {value !== null && (
         <div className="dl-bar" role="progressbar" aria-label={title(item)} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
@@ -268,12 +270,17 @@ function VpnTile() {
 export function DownloadsPage() {
   const { data, error } = useDownloads();
   const actions = useActions();
-  const groups = group(data ?? []);
+  const [query, setQuery] = useState('');
+  const items = data ?? [];
+  const { up, down } = group(items);
+  const searchable = items.length >= SEARCH_FROM || query !== '';
+  const found = search(items, query.trim());
+  const groups = group(found);
   return (
     <>
       <h1 className="dl-heading">{t('downloads.title')}</h1>
       <div className="dl-tiles">
-        <SpeedTile down={groups.down} up={groups.up} />
+        <SpeedTile down={down} up={up} />
         <VpnTile />
       </div>
       {error && (
@@ -284,6 +291,24 @@ export function DownloadsPage() {
       {actions.error && (
         <p className="dl-detail is-error" role="alert">
           {actions.error.message}
+        </p>
+      )}
+      {searchable && (
+        <input
+          className="form-control"
+          style={{ marginTop: '1.25rem' }}
+          type="search"
+          name="download"
+          autoComplete="off"
+          aria-label={t('search.label')}
+          placeholder={t('search.label')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      )}
+      {searchable && found.length === 0 && (
+        <p className="dl-empty" role="status">
+          {t('search.none', { query: query.trim() })}
         </p>
       )}
       {groups.attention.length > 0 && (
@@ -304,7 +329,7 @@ export function DownloadsPage() {
           </ul>
         </Section>
       )}
-      {data && data.length === 0 && <p className="dl-empty">{t('empty')}</p>}
+      {data && data.length === 0 && !searchable && <p className="dl-empty">{t('empty')}</p>}
     </>
   );
 }

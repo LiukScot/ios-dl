@@ -12,6 +12,7 @@ mod api;
 mod choices;
 mod db;
 mod engine;
+mod playlist;
 mod queue;
 mod routing;
 mod tools;
@@ -70,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(LOG)))
         .init();
 
-    let parallel: usize = env("ONE_DL_PARALLEL", "2")
+    let parallel: u32 = env("ONE_DL_PARALLEL", "2")
         .parse()
         .map_err(|_| "ONE_DL_PARALLEL must be a whole number, like 2")?;
     let config = Config {
